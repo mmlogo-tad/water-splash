@@ -11,18 +11,28 @@ const lerpAngle = (a, b, t) => { let d = ((b - a + Math.PI) % (Math.PI * 2) + Ma
 const UP = new THREE.Vector3(0, 1, 0);
 
 // ================= 設定（バランス調整はここ） =================
-const CFG = { laneHalf: 8.8, scroll: 4.2, stageLength: 560, diveY: -1.5, alertGrace: 2.5, alertRise: 16, alertDecay: 22, relMin: -16, relMax: 3 };
+const CFG = { laneHalf: 8.8, scroll: 4.2, stageLen: 170, stageLength: 850, diveY: -1.5, alertGrace: 2.5, alertRise: 16, alertDecay: 22, relMin: -16, relMax: 3 };
 
+// speed＝水面での速さ / diveSpeed＝潜っているときの速さ / weapon＝メイン武器（キャラ固定）。ボムは全キャラ共通のサブ攻撃
 const CHARS = {
-  octopus: { name: 'タコ', color: 0xff7a59, speed: 6.5, tankMax: 120, hp: 120, special: 'megabeam', specialName: 'メガインクビーム' },
-  squid:   { name: 'イカ', color: 0xf4f0ff, speed: 7.8, tankMax: 100, hp: 100, special: 'megabomb', specialName: 'ツナミボム' },
-  fish:    { name: 'サカナ', color: 0x4fc3ff, speed: 9.5, tankMax: 85, hp: 85, special: 'barrier', specialName: 'バブルバリア' },
+  octopus: { name: 'タコ', color: 0xff7a59, speed: 6.5, diveSpeed: 4.2, tankMax: 120, hp: 120, weapon: 'rapid', special: 'octorush', specialName: 'タコ足ラッシュ' },
+  squid:   { name: 'イカ', color: 0xf4f0ff, speed: 7.8, diveSpeed: 6.5, tankMax: 100, hp: 100, weapon: 'beam', special: 'megabeam', specialName: 'メガインクビーム' },
+  fish:    { name: 'サカナ', color: 0x4fc3ff, speed: 8.0, diveSpeed: 11.5, tankMax: 90, hp: 90, weapon: 'pistol', special: 'barrier', specialName: 'バブルバリア' },
 };
 const WEAPONS = {
-  pistol: { name: 'ピストル', cost: 2.5, rate: 0.11, dmg: 1.2, speed: 26 },
-  beam:   { name: 'ビーム', costPerSec: 28, dps: 13, range: 16, width: 0.45 },
+  rapid:  { name: '連射ピストル', cost: 1.6, rate: 0.055, dmg: 0.9, speed: 26, spread: 0.07, size: 0.12, color: 0xffb08f },
+  pistol: { name: 'ピストル', cost: 2.5, rate: 0.13, dmg: 1.3, speed: 26, spread: 0.03, size: 0.14, color: 0x8fe9ff },
+  beam:   { name: 'ビーム', cost: 5, rate: 0.26, dmg: 2.6, speed: 42, len: 2.2, pierce: true, color: 0xb8f6ff }, // 光の線を撃つ。敵を貫通
   bomb:   { name: 'ボム', cost: 16, rate: 0.55, dmg: 9, radius: 3.2, maxDist: 15 },
 };
+// ステージ：進むごとに出てくる敵が増える。trees が空のステージの木は攻撃しない
+const STAGES = [
+  { enemies: ['fish'], trees: [] },
+  { enemies: ['fish'], trees: ['oak'] },
+  { enemies: ['fish', 'squid'], trees: ['oak'] },
+  { enemies: ['fish', 'squid'], trees: ['oak', 'palm'] },
+  { enemies: ['fish', 'squid', 'puffer'], trees: ['oak', 'palm'] },
+];
 const ENEMY = {
   fish:    { name: 'サカナ', color: 0xff4d6d, hp: 5, speed: 9, radius: 0.8, score: 100 },
   squid:   { name: 'イカ', color: 0xa070ff, hp: 8, speed: 5, radius: 0.85, score: 150 },
@@ -84,7 +94,7 @@ for (const s of [-1, 1]) {
 // ================= 状態 =================
 const state = {
   mode: 'title', t: 0, camZ: 0, dist: 0, scroll: 0, score: 0, shake: 0,
-  bossPhase: false, boss: null, nextWave: 0, nextTree: 0, nextDecor: 0, playT: 0, clearT: -1,
+  stage: 0, bossPhase: false, boss: null, nextWave: 0, nextTree: 0, nextDecor: 0, playT: 0, clearT: -1,
 };
 const world = { enemies: [], trees: [], bullets: [], bombs: [], fx: [], decor: [] };
 let player = null;
@@ -92,7 +102,7 @@ const targets = () => world.enemies.concat(world.trees);
 
 // ================= 入力 =================
 let debugAim = null;
-const keys = {}; const mouse = new THREE.Vector2(0, 0.3); let firing = false, rightDive = false;
+const keys = {}; const mouse = new THREE.Vector2(0, 0.3); let firing = false, rightBomb = false;
 const aim = new THREE.Vector3();
 const raycaster = new THREE.Raycaster(); const aimPlane = new THREE.Plane(UP, -0.5);
 addEventListener('keydown', e => {
@@ -101,22 +111,18 @@ addEventListener('keydown', e => {
   if (e.code === 'Escape') { menuOpen ? closeMenu() : openMenu(); return; }
   if (menuOpen) return;
   if (state.mode !== 'play') return;
-  if (e.code === 'Digit1') setWeapon('pistol');
-  if (e.code === 'Digit2') setWeapon('beam');
-  if (e.code === 'Digit3') setWeapon('bomb');
-  if (e.code === 'KeyQ') setWeapon({ pistol: 'beam', beam: 'bomb', bomb: 'pistol' }[player.weapon]);
   if (e.code === 'KeyE') trySpecial();
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
 addEventListener('mousemove', e => { mouse.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1); });
-renderer.domElement.addEventListener('mousedown', e => { initAudio(); if (touchMode) return; if (e.button === 0) firing = true; if (e.button === 2) rightDive = true; });
-addEventListener('mouseup', e => { if (e.button === 0) firing = false; if (e.button === 2) rightDive = false; });
+renderer.domElement.addEventListener('mousedown', e => { initAudio(); if (touchMode) return; if (e.button === 0) firing = true; if (e.button === 2) rightBomb = true; });
+addEventListener('mouseup', e => { if (e.button === 0) firing = false; if (e.button === 2) rightBomb = false; });
 addEventListener('contextmenu', e => e.preventDefault());
-addEventListener('blur', () => { firing = false; rightDive = false; for (const k in keys) keys[k] = false; if (typeof touch !== 'undefined') { touch.dive = touch.fire = false; } });
+addEventListener('blur', () => { firing = false; rightBomb = false; for (const k in keys) keys[k] = false; if (typeof touch !== 'undefined') { touch.dive = touch.fire = touch.bomb = false; } });
 
 // ---------- スマホ：左半分＝タッチした所を中心に十字操作 / 右半分＝潜る・撃つ（同時押しでスペシャル） ----------
 const touchMode = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
-const touch = { id: null, cx: 0, cy: 0, x: 0, y: 0, dive: false, fire: false, fireX0: 0, fireDx: 0 };
+const touch = { id: null, cx: 0, cy: 0, x: 0, y: 0, dive: false, fire: false, bomb: false, fireX0: 0, fireDx: 0 };
 const STICK_R = 55;
 if (touchMode) {
   document.body.classList.add('touch');
@@ -138,7 +144,7 @@ if (touchMode) {
   left.addEventListener('pointermove', e => { if (e.pointerId !== touch.id) return; touch.x = e.clientX - touch.cx; touch.y = e.clientY - touch.cy; moveKnob(); });
   const endStick = e => { if (e.pointerId !== touch.id) return; touch.id = null; touch.x = touch.y = 0; stick.classList.remove('show'); };
   left.addEventListener('pointerup', endStick); left.addEventListener('pointercancel', endStick);
-  for (const [id, key] of [['btnDive', 'dive'], ['btnFire', 'fire']]) {
+  for (const [id, key] of [['btnDive', 'dive'], ['btnFire', 'fire'], ['btnBomb', 'bomb']]) {
     const b = $(id);
     b.addEventListener('pointerdown', e => {
       e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch {} touch[key] = true; b.classList.add('on');
@@ -150,7 +156,6 @@ if (touchMode) {
     const up = () => { touch[key] = false; b.classList.remove('on'); if (key === 'fire') touch.fireDx = 0; };
     b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('lostpointercapture', up);
   }
-  document.querySelectorAll('.wslot').forEach(el => el.addEventListener('pointerdown', e => { e.preventDefault(); if (player) setWeapon(el.dataset.w); }));
   $('btnAim').addEventListener('pointerdown', e => { e.preventDefault(); tiltBase = null; $('btnAim').classList.add('on'); setTimeout(() => $('btnAim').classList.remove('on'), 300); });
 }
 
@@ -192,6 +197,7 @@ function noise(dur, vol, freq, type = 'lowpass') {
 }
 const SFX = {
   shoot: () => tone('square', 900, 420, 0.05, 0.03),
+  zap: () => tone('sawtooth', 1800, 500, 0.12, 0.05),
   throw: () => tone('triangle', 300, 600, 0.15, 0.08),
   boom: () => { noise(0.5, 0.35, 700); tone('sine', 120, 40, 0.4, 0.3); },
   splash: () => noise(0.25, 0.12, 2500, 'bandpass'),
@@ -262,12 +268,13 @@ function updateDecor() {
   world.decor = world.decor.filter(d => !d.dead);
 }
 
-function spawnTree(prog) {
-  const palm = prog > 0.1 && Math.random() < 0.1 + prog * 0.45;
+function spawnTree() {
+  const allow = STAGES[state.stage].trees;
+  const palm = allow.includes('palm') && Math.random() < 0.35;
   const side = Math.random() < 0.5 ? -1 : 1;
   const obj = palm ? makePalm() : makeOak(); scene.add(obj);
   const tr = { kind: 'tree', type: palm ? 'palm' : 'oak', obj, x: side * rand(12.2, 13.8), z: state.camZ - 62, y: 0.6,
-    hp: palm ? 8 : 11, radius: 1.1, cd: rand(0.5, 1.5), burst: 0, burstCd: 0, flash: 0, score: palm ? 120 : 100, t: rand(0, 9) };
+    passive: allow.length === 0, hp: palm ? 8 : 11, radius: 1.1, cd: rand(0.5, 1.5), burst: 0, burstCd: 0, flash: 0, score: palm ? 120 : 100, t: rand(0, 9) };
   obj.position.set(tr.x, tr.y, tr.z); world.trees.push(tr);
 }
 
@@ -284,13 +291,9 @@ function spawnEnemy(species, opts = {}) {
   e.maxHp = e.hp; e.obj.position.set(e.x, 0, e.z);
   world.enemies.push(e); return e;
 }
-function enemyPool(prog) {
-  const pool = Object.keys(CHARS).filter(k => k !== player.type);
-  if (prog > 0.4) pool.push('puffer');
-  return pool;
-}
+function enemyPool() { return STAGES[state.stage].enemies; }
 function spawnBoss() {
-  const sp = pick(Object.keys(CHARS).filter(k => k !== player.type));
+  const sp = pick(['fish', 'squid', 'octopus']);
   const e = spawnEnemy(sp, { boss: true, scale: 2.6, hp: 260, rel: -15, x: 0, z: state.camZ - 45 });
   e.radius = 2.3; state.boss = e;
   $('bossName').textContent = 'ボス：キング' + ENEMY[sp].name;
@@ -407,7 +410,7 @@ function updateBoss(e, dt) {
   if (ph === 'bombs' && e.cd <= 0) { for (let i = 0; i < 4; i++) lobAtPlayer(e.x, e.z, 2, 18, 2.8, 0x3a1460, i === 0 ? 0 : 4); e.cd = 99; sfx('throw'); }
   if (ph === 'beam' && e.cd <= 0) { startBeam(e); e.cd = 99; }
   if (ph === 'summon' && e.cd <= 0) {
-    for (let i = 0; i < 2; i++) if (world.enemies.length < 6) spawnEnemy(pick(enemyPool(1)), { x: e.x + (i ? 3 : -3), z: e.z, rel: rand(-12, -6) });
+    for (let i = 0; i < 2; i++) if (world.enemies.length < 6) spawnEnemy(pick(['fish', 'squid']), { x: e.x + (i ? 3 : -3), z: e.z, rel: rand(-12, -6) });
     e.cd = 99;
   }
   if (e.phaseT <= 0) { e.phase++; e.phaseT = ph === 'beam' ? 4.5 : 3.2; e.cd = 0.4; }
@@ -421,7 +424,7 @@ function updateTrees(dt) {
     tr.obj.rotation.y = lerpAngle(tr.obj.rotation.y, Math.atan2(-(player.x - tr.x), -(player.z - tr.z)), Math.min(1, dt * 3));
     tr.obj.userData.anim(tr.t);
     if (tr.flash > 0) { tr.flash -= dt; setFlash(tr.obj, tr.flash > 0 ? 0.9 : 0); }
-    if (tr.z < state.camZ - 34 || tr.z > state.camZ + 1) continue;
+    if (tr.passive || tr.z < state.camZ - 34 || tr.z > state.camZ + 1) continue;
     tr.cd -= dt;
     const mx = tr.x - Math.sign(tr.x) * 1.0;
     if (tr.type === 'oak') {
@@ -437,7 +440,17 @@ function updateTrees(dt) {
 function spawnBullet(x, z, vx, vz, owner, dmg, color, size = 0.18) {
   const mesh = new THREE.Mesh(sphereGeo, basic(color, owner === 'player' ? { emissive: 0x2288aa } : { emissive: 0x401000 }));
   mesh.scale.setScalar(size); scene.add(mesh);
-  world.bullets.push({ obj: mesh, x, z, vx, vz, owner, dmg, r: size, y: owner === 'player' ? 0.55 : 0.45, life: 4 });
+  const b = { obj: mesh, x, z, vx, vz, owner, dmg, r: size, y: owner === 'player' ? 0.55 : 0.45, life: 4 };
+  world.bullets.push(b); return b;
+}
+// ビームの弾：細長い光の線が飛んでいき、当たった敵を貫通する
+const boltMat = new THREE.MeshBasicMaterial({ color: 0xb8f6ff, transparent: true, opacity: 0.95, depthWrite: false });
+function spawnBolt(x, z, dir, w) {
+  const g = new THREE.Group();
+  const outer = new THREE.Mesh(cylGeo, boltMat); outer.scale.set(0.24, w.len, 0.24);
+  const core = new THREE.Mesh(cylGeo, basic(0xffffff, { emissive: 0xffffff })); core.scale.set(0.1, w.len * 0.9, 0.1);
+  g.add(outer, core); g.quaternion.setFromUnitVectors(UP, dir); scene.add(g);
+  world.bullets.push({ obj: g, x, z, vx: dir.x * w.speed, vz: dir.z * w.speed, owner: 'player', dmg: w.dmg, r: 0.35, y: 0.6, life: 0.6, pierce: new Set() });
 }
 
 function updateBullets(dt) {
@@ -448,8 +461,10 @@ function updateBullets(dt) {
     if (b.owner === 'player') {
       for (const t of tg) {
         if (t.dead) continue;
+        if (b.pierce && b.pierce.has(t)) continue;
         if ((t.x - b.x) ** 2 + (t.z - b.z) ** 2 < (t.radius + b.r) ** 2) {
-          damageTarget(t, b.dmg); burst(b.x, 0.5, b.z, 4, 0xbff0ff, 2.5, 0.08, 0.4); b.dead = true; sfx('hit'); break;
+          damageTarget(t, b.dmg); burst(b.x, 0.5, b.z, 4, 0xbff0ff, 2.5, 0.08, 0.4); sfx('hit');
+          if (b.pierce) b.pierce.add(t); else { b.dead = true; break; }
         }
       }
     } else {
@@ -536,12 +551,12 @@ function flashHurt() { $('hurt').style.opacity = 1; hurtTimer = 0.15; }
 // ================= プレイヤー =================
 function createPlayer(type) {
   const c = CHARS[type]; const obj = makeCreature(type, c.color, false); scene.add(obj);
-  const beam = makeBeamMesh(0x8ff0ff, 0.65), core = makeBeamMesh(0xffffff, 0.9);
+  const beam = makeBeamMesh(0x8ff0ff, 0.65), core = makeBeamMesh(0xffffff, 0.9); // スペシャルのメガビーム用
   const bubble = new THREE.Mesh(sphereGeo, new THREE.MeshStandardMaterial({ color: 0x9fe8ff, transparent: true, opacity: 0.3, emissive: 0x2a7a99, roughness: 0.1, depthWrite: false }));
   bubble.visible = false; scene.add(bubble);
   const reticle = touchMode ? makeReticle() : null;
   return { type, c, obj, beam, core, bubble, reticle, aimDist: 10, lockOn: null, x: 0, z: state.camZ - 1, vx: 0, vz: 0, depth: 0, hp: c.hp, tank: c.tankMax, alert: 0, underT: 0,
-    sp: 0, weapon: 'pistol', fireCd: 0, invuln: 0, megaBeamT: 0, barrierT: 0, dir: new THREE.Vector3(0, 0, -1), wasUnder: false, bubbleT: 0 };
+    sp: 0, weapon: c.weapon, fireCd: 0, bombCd: 0, invuln: 0, megaBeamT: 0, barrierT: 0, rushT: 0, rushCd: 0, rushA: 0, dir: new THREE.Vector3(0, 0, -1), wasUnder: false, bubbleT: 0 };
 }
 
 // 的のような四角い照準（四隅のカギ＋中心の点）。水面に寝かせて表示
@@ -572,7 +587,7 @@ function autoTarget(p) {
   return best;
 }
 
-function setWeapon(w) { player.weapon = w; document.querySelectorAll('.wslot').forEach(el => el.classList.toggle('active', el.dataset.w === w)); }
+function flashSlot(id) { const el = $(id); el.classList.add('active'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('active'), 160); }
 
 function beamHit(ox, oz, dir, range, width, pierce) {
   const hits = [];
@@ -593,10 +608,7 @@ function trySpecial() {
   const sp = player.c.special;
   if (sp === 'megabeam') player.megaBeamT = 3.2;
   if (sp === 'barrier') player.barrierT = 6;
-  if (sp === 'megabomb') {
-    let dx = aim.x - player.x, dz = aim.z - player.z; const d = Math.hypot(dx, dz) || 1, md = clamp(d, 6, 18);
-    spawnBomb(player.x, 1, player.z, player.x + dx / d * md, player.z + dz / d * md, 'player', 60, 8.5, { size: 1.0, T: 1.3, h: 9, mega: true });
-  }
+  if (sp === 'octorush') { player.rushT = 3.5; player.rushCd = 0; }
 }
 
 function updatePlayer(dt) {
@@ -609,11 +621,12 @@ function updatePlayer(dt) {
     const d = Math.hypot(touch.x, touch.y);
     if (d > 8) { const m = Math.min(1, (d - 8) / (STICK_R - 8)); mx = touch.x / d * m; mz = touch.y / d * m; len = 1; }
   }
-  const wantDive = keys.Space || keys.ShiftLeft || rightDive || touch.dive;
+  const wantDive = keys.Space || keys.ShiftLeft || touch.dive;
   const fireOn = firing || touch.fire;
+  const bombOn = rightBomb || keys.KeyQ || touch.bomb;
   p.depth += ((wantDive ? 1 : 0) - p.depth) * Math.min(1, dt * 7);
   const under = p.depth > 0.6;
-  const spd = c.speed * (under ? 0.75 : 1) * (p.megaBeamT > 0 ? 0.45 : 1);
+  const spd = (under ? c.diveSpeed : c.speed) * (p.megaBeamT > 0 ? 0.45 : 1);
   p.x = clamp(p.x + mx / len * spd * dt, -CFG.laneHalf, CFG.laneHalf);
   p.z = clamp(p.z + mz / len * spd * dt - state.scroll * dt, state.camZ + CFG.relMin, state.camZ + CFG.relMax);
   p.vx = (p.x - px) / dt; p.vz = (p.z - pz) / dt;
@@ -625,7 +638,7 @@ function updatePlayer(dt) {
   } else { p.underT = 0; p.alert = Math.max(0, p.alert - CFG.alertDecay * dt); }
   if (p.alert >= 100) {
     p.alert = 45;
-    if (world.enemies.length < 9) spawnEnemy(pick(enemyPool(Math.min(1, state.dist / CFG.stageLength))), { rel: rand(-14, -8) });
+    if (world.enemies.length < 9) spawnEnemy(pick(enemyPool()), { rel: rand(-14, -8) });
     sfx('charge');
   }
   if (under) {
@@ -665,34 +678,37 @@ function updatePlayer(dt) {
   p.obj.visible = !(p.invuln > 0 && Math.floor(state.t * 20) % 2 === 0);
 
   // 射撃
-  p.fireCd -= dt;
+  p.fireCd -= dt; p.bombCd -= dt;
   const canShoot = p.depth < 0.3;
   let beamOn = false;
   const ox = p.x + p.dir.x * 0.9, oz = p.z + p.dir.z * 0.9;
-  if (fireOn && canShoot) {
+  // メイン武器（キャラごとに固定）
+  if (fireOn && canShoot && p.fireCd <= 0) {
     const w = WEAPONS[p.weapon];
-    if (p.weapon === 'pistol' && p.fireCd <= 0) {
-      if (p.tank >= w.cost) {
-        p.tank -= w.cost; p.fireCd = w.rate;
-        const a = Math.atan2(p.dir.x, p.dir.z) + rand(-0.04, 0.04);
-        spawnBullet(ox, oz, Math.sin(a) * w.speed, Math.cos(a) * w.speed, 'player', w.dmg, 0x8fe9ff, 0.14); sfx('shoot');
-      } else tankEmpty();
-    } else if (p.weapon === 'bomb' && p.fireCd <= 0) {
-      if (p.tank >= w.cost) {
-        p.tank -= w.cost; p.fireCd = w.rate;
-        const d = Math.hypot(ax, az) || 1, md = clamp(d, 2, w.maxDist);
-        spawnBomb(p.x, 0.8, p.z, p.x + ax / d * md, p.z + az / d * md, 'player', w.dmg, w.radius); sfx('throw');
-      } else tankEmpty();
-    } else if (p.weapon === 'beam') {
-      if (p.tank > 0) {
-        beamOn = true; p.tank = Math.max(0, p.tank - w.costPerSec * dt);
-        const r = beamHit(ox, oz, p.dir, w.range, w.width, false);
-        r.hits.forEach(h => damageTarget(h.t, w.dps * dt));
-        placeBeam(p.beam, ox, 0.6, oz, p.dir, r.len, 0.28 + Math.random() * 0.06);
-        placeBeam(p.core, ox, 0.6, oz, p.dir, r.len, 0.1);
-        if (r.hits.length && Math.random() < 0.3) burst(ox + p.dir.x * r.len, 0.6, oz + p.dir.z * r.len, 2, 0xbff0ff, 3, 0.08, 0.3);
-        if (Math.random() < 0.25) sfx('shoot');
-      } else tankEmpty();
+    if (p.tank >= w.cost) {
+      p.tank -= w.cost; p.fireCd = w.rate; flashSlot('wMain');
+      if (p.weapon === 'beam') { spawnBolt(ox + p.dir.x * w.len / 2, oz + p.dir.z * w.len / 2, p.dir, w); sfx('zap'); }
+      else {
+        const a = Math.atan2(p.dir.x, p.dir.z) + rand(-w.spread, w.spread);
+        spawnBullet(ox, oz, Math.sin(a) * w.speed, Math.cos(a) * w.speed, 'player', w.dmg, w.color, w.size); sfx('shoot');
+      }
+    } else tankEmpty();
+  }
+  // サブ攻撃：ボム（全キャラ共通）
+  if (bombOn && canShoot && p.bombCd <= 0) {
+    const w = WEAPONS.bomb;
+    if (p.tank >= w.cost) {
+      p.tank -= w.cost; p.bombCd = w.rate; flashSlot('wBomb');
+      const d = Math.hypot(ax, az) || 1, md = clamp(d, 2, w.maxDist);
+      spawnBomb(p.x, 0.8, p.z, p.x + ax / d * md, p.z + az / d * md, 'player', w.dmg, w.radius); sfx('throw');
+    } else tankEmpty();
+  }
+  // スペシャル：タコ足ラッシュ（8 方向に弾をばらまきながら回転）
+  if (p.rushT > 0) {
+    p.rushT -= dt;
+    if ((p.rushCd -= dt) <= 0) {
+      for (let i = 0; i < 8; i++) { const a = p.rushA + i * Math.PI / 4; spawnBullet(p.x, p.z, Math.sin(a) * 22, Math.cos(a) * 22, 'player', 1.6, 0xff9a7a, 0.16); }
+      p.rushA += 0.2; p.rushCd = 0.09; sfx('shoot');
     }
   }
 
@@ -775,11 +791,11 @@ function startGame(type) {
   tiltBase = null; aimAngle = 0;
   initAudio(); clearWorld();
   showcase.forEach(o => scene.remove(o)); showcase.length = 0;
-  player = createPlayer(type); setWeapon('pistol');
-  Object.assign(state, { mode: 'play', dist: 0, scroll: CFG.scroll, score: 0, bossPhase: false, boss: null, nextWave: 45, nextTree: 22, playT: 0, clearT: -1 });
+  player = createPlayer(type); $('wMainName').textContent = WEAPONS[CHARS[type].weapon].name;
+  Object.assign(state, { mode: 'play', dist: 0, stage: 0, scroll: CFG.scroll, score: 0, bossPhase: false, boss: null, nextWave: 40, nextTree: 22, playT: 0, clearT: -1 });
   $('title').classList.add('hide'); $('result').classList.remove('show'); $('hud').classList.add('show'); document.body.classList.add('playing');
   $('charName').textContent = CHARS[type].name;
-  banner('STAGE 1 — サンゴの入り江');
+  banner('STAGE 1');
 }
 function gameOver() {
   if (state.mode !== 'play') return;
@@ -811,13 +827,15 @@ function update(dt) {
   state.camZ -= state.scroll * dt; state.dist += state.scroll * dt;
   const prog = Math.min(1, state.dist / CFG.stageLength);
   if (!state.bossPhase) {
-    if (state.dist >= state.nextTree) { spawnTree(prog); state.nextTree += rand(13, 17) - prog * 8; }
+    const st = Math.min(STAGES.length - 1, Math.floor(state.dist / CFG.stageLen));
+    if (st !== state.stage) { state.stage = st; banner('STAGE ' + (st + 1)); }
+    if (state.dist >= state.nextTree) { spawnTree(); state.nextTree += rand(13, 17) - prog * 8; }
     if (state.dist >= state.nextWave) {
       // 序盤は 1 体ずつ・同時 2 体まで、終盤は最大 3 体ずつ・同時 8 体まで
       const n = prog < 0.25 ? 1 : 1 + Math.floor(Math.random() * (1 + prog * 2.5));
       const cap = 2 + Math.floor(prog * 6);
-      for (let i = 0; i < n; i++) if (world.enemies.length < cap) spawnEnemy(pick(enemyPool(prog)));
-      state.nextWave += rand(40, 50) - prog * 25;
+      for (let i = 0; i < n; i++) if (world.enemies.length < cap) spawnEnemy(pick(enemyPool()));
+      state.nextWave += rand(36, 44) - prog * 20;
     }
     if (state.dist >= CFG.stageLength) { state.bossPhase = true; spawnBoss(); banner('BOSS!', 'boss'); }
   }
@@ -877,8 +895,8 @@ for (const [k, c] of Object.entries(CHARS)) {
   const el = document.createElement('button'); el.className = 'card';
   const bar = (label, v) => `<div class="stat"><span>${label}</span><i style="width:${v * 100}%"></i></div>`;
   el.innerHTML = `<div class="cname" style="color:#${c.color.toString(16).padStart(6, '0')}">${c.name}</div>
-    ${bar('スピード', c.speed / 10)}${bar('タンク', c.tankMax / 120)}${bar('HP', c.hp / 120)}
-    <div class="csp">SP：${c.specialName}</div>`;
+    ${bar('スピード', c.speed / 10)}${bar('潜水', c.diveSpeed / 12)}${bar('HP', c.hp / 120)}
+    <div class="csp">${WEAPONS[c.weapon].name}</div><div class="csp">SP：${c.specialName}</div>`;
   // スマホは最初のタップで確実に始まるよう pointerup でも開始する（iOS はホバー処理で click が遅れることがある）
   const go = () => { if (state.mode === 'title' && !menuOpen) startGame(k); };
   el.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') hoverKey = k; });
@@ -897,8 +915,8 @@ $('toTitle').onclick = toTitle;
 let menuOpen = false;
 function openMenu() {
   menuOpen = true; $('menu').classList.add('show');
-  firing = false; rightDive = false; for (const k in keys) keys[k] = false;
-  touch.dive = touch.fire = false; touch.id = null; $('stick').classList.remove('show');
+  firing = false; rightBomb = false; for (const k in keys) keys[k] = false;
+  touch.dive = touch.fire = touch.bomb = false; touch.id = null; $('stick').classList.remove('show');
 }
 function closeMenu() { menuOpen = false; $('menu').classList.remove('show'); }
 $('menuBtn').addEventListener('click', () => menuOpen ? closeMenu() : openMenu());
@@ -908,7 +926,7 @@ $('menu').addEventListener('click', e => { if (e.target === $('menu')) closeMenu
 
 // デバッグ用（ブラウザのコンソールから状態確認）
 window.__ws = { state, world, get player() { return player; }, CFG, keys, scene, camera, renderer, makeCreature, makeOak, makePalm,
-  setFiring(v) { firing = v; }, setAim(p) { debugAim = p; }, trySpecial, setWeapon, step(sec) { for (let i = 0; i < sec * 60; i++) frame(1 / 60); } };
+  setFiring(v) { firing = v; }, setAim(p) { debugAim = p; }, trySpecial, setBomb(v) { rightBomb = v; }, step(sec) { for (let i = 0; i < sec * 60; i++) frame(1 / 60); } };
 
 buildShowcase();
 requestAnimationFrame(loop);
