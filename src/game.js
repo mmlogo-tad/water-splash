@@ -159,6 +159,44 @@ if (touchMode) {
   $('btnAim').addEventListener('pointerdown', e => { e.preventDefault(); tiltBase = null; $('btnAim').classList.add('on'); setTimeout(() => $('btnAim').classList.remove('on'), 300); });
 }
 
+// ---------- ゲームコントローラー（Gamepad API・標準配置） ----------
+// 左スティック/十字キー：移動　右スティック：照準（離すと自動照準）　RT/A：撃つ　LT/B：潜る　RB/X：ボム　Y/LB：スペシャル　START：メニュー
+const pad = { active: false, mx: 0, mz: 0, rx: 0, ry: 0, fire: false, dive: false, bomb: false, prev: [], sel: 0, rsel: 0 };
+const dz = v => Math.abs(v) < 0.2 ? 0 : v;
+function pollPad() {
+  const gp = navigator.getGamepads ? [...navigator.getGamepads()].find(g => g && g.connected) : null;
+  if (!gp) { pad.fire = pad.dive = pad.bomb = false; pad.mx = pad.mz = pad.rx = pad.ry = 0; return; }
+  const B = i => !!(gp.buttons[i] && (gp.buttons[i].pressed || gp.buttons[i].value > 0.4));
+  const now = gp.buttons.map((_, i) => B(i));
+  const prev = pad.prev; pad.prev = now;
+  const hit = i => now[i] && !prev[i]; // 押した瞬間
+  const ax = gp.axes;
+  pad.mx = clamp(dz(ax[0] || 0) + (B(15) ? 1 : 0) - (B(14) ? 1 : 0), -1, 1);
+  pad.mz = clamp(dz(ax[1] || 0) + (B(13) ? 1 : 0) - (B(12) ? 1 : 0), -1, 1);
+  pad.rx = dz(ax[2] || 0); pad.ry = dz(ax[3] || 0);
+  pad.fire = B(7) || B(0); pad.dive = B(6) || B(1); pad.bomb = B(5) || B(2);
+  if (now.some(Boolean) || pad.mx || pad.mz || pad.rx || pad.ry) { if (!pad.active) { pad.active = true; initAudio(); } }
+  const left = hit(14) || (pad.mx < -0.5 && !pad.heldX), right = hit(15) || (pad.mx > 0.5 && !pad.heldX);
+  pad.heldX = Math.abs(pad.mx) > 0.5;
+  if (hit(9)) { menuOpen ? closeMenu() : openMenu(); return; }
+  if (menuOpen) { if (hit(0) || hit(1)) closeMenu(); return; }
+  if (state.mode === 'title') {
+    const ks = Object.keys(CHARS);
+    if (left) pad.sel = (pad.sel + ks.length - 1) % ks.length;
+    if (right) pad.sel = (pad.sel + 1) % ks.length;
+    hoverKey = ks[pad.sel];
+    document.querySelectorAll('.card').forEach((el, i) => el.classList.toggle('padsel', i === pad.sel));
+    if (hit(0) || hit(7) || hit(9)) startGame(ks[pad.sel]);
+  } else if (state.mode === 'play') {
+    if (hit(3) || hit(4)) trySpecial();
+  } else if (state.mode === 'result' && $('result').classList.contains('show')) {
+    if (left || right) pad.rsel = 1 - pad.rsel;
+    $('retry').classList.toggle('padsel', pad.rsel === 0); $('toTitle').classList.toggle('padsel', pad.rsel === 1);
+    if (hit(0)) (pad.rsel === 0 ? $('retry') : $('toTitle')).click();
+  }
+}
+addEventListener('mousemove', e => { if (Math.abs(e.movementX) + Math.abs(e.movementY) < 4) return; pad.active = false; document.querySelectorAll('.padsel').forEach(el => el.classList.remove('padsel')); });
+
 // ---------- 傾きセンサーで照準（左右に傾けると弾の向きが変わる） ----------
 let tilt = null, tiltBase = null, aimAngle = 0;
 addEventListener('deviceorientation', e => {
@@ -554,7 +592,7 @@ function createPlayer(type) {
   const beam = makeBeamMesh(0x8ff0ff, 0.65), core = makeBeamMesh(0xffffff, 0.9); // スペシャルのメガビーム用
   const bubble = new THREE.Mesh(sphereGeo, new THREE.MeshStandardMaterial({ color: 0x9fe8ff, transparent: true, opacity: 0.3, emissive: 0x2a7a99, roughness: 0.1, depthWrite: false }));
   bubble.visible = false; scene.add(bubble);
-  const reticle = touchMode ? makeReticle() : null;
+  const reticle = makeReticle();
   return { type, c, obj, beam, core, bubble, reticle, aimDist: 10, lockOn: null, x: 0, z: state.camZ - 1, vx: 0, vz: 0, depth: 0, hp: c.hp, tank: c.tankMax, alert: 0, underT: 0,
     sp: 0, weapon: c.weapon, fireCd: 0, bombCd: 0, invuln: 0, megaBeamT: 0, barrierT: 0, rushT: 0, rushCd: 0, rushA: 0, dir: new THREE.Vector3(0, 0, -1), wasUnder: false, bubbleT: 0 };
 }
@@ -621,9 +659,10 @@ function updatePlayer(dt) {
     const d = Math.hypot(touch.x, touch.y);
     if (d > 8) { const m = Math.min(1, (d - 8) / (STICK_R - 8)); mx = touch.x / d * m; mz = touch.y / d * m; len = 1; }
   }
-  const wantDive = keys.Space || keys.ShiftLeft || touch.dive;
-  const fireOn = firing || touch.fire;
-  const bombOn = rightBomb || keys.KeyQ || touch.bomb;
+  if (pad.mx || pad.mz) { mx = pad.mx; mz = pad.mz; len = Math.max(1, Math.hypot(mx, mz)); }
+  const wantDive = keys.Space || keys.ShiftLeft || touch.dive || pad.dive;
+  const fireOn = firing || touch.fire || pad.fire;
+  const bombOn = rightBomb || keys.KeyQ || touch.bomb || pad.bomb;
   p.depth += ((wantDive ? 1 : 0) - p.depth) * Math.min(1, dt * 7);
   const under = p.depth > 0.6;
   const spd = (under ? c.diveSpeed : c.speed) * (p.megaBeamT > 0 ? 0.45 : 1);
@@ -648,19 +687,21 @@ function updatePlayer(dt) {
   if (under !== p.wasUnder) { burst(p.x, 0.2, p.z, 10, 0xdff6ff, 3.5, 0.13, 0.6); sfx('splash'); p.wasUnder = under; }
 
   // 照準
-  if (touchMode) {
+  if (touchMode || pad.active) {
     // 照準の決め方（優先順）
+    // 0. コントローラーの右スティック
     // 1. 傾きセンサー：基準（開始時・リセット時の傾き）から ±35° で左右 ±70° まで向ける
     // 2. 「撃つ」を押したまま左右スライド：80px で ±70°
     // 3. 自動：前方のいちばん近い敵（いなければ木）に向ける。何もいなければ正面
     let target = 0, dist = 10; p.lockOn = null;
-    if (tilt !== null) { if (tiltBase === null) tiltBase = tilt; target = clamp((tilt - tiltBase) / 35, -1, 1) * 1.22; }
+    if (pad.active && Math.hypot(pad.rx, pad.ry) > 0.35) target = Math.atan2(pad.rx, -pad.ry);
+    else if (tilt !== null) { if (tiltBase === null) tiltBase = tilt; target = clamp((tilt - tiltBase) / 35, -1, 1) * 1.22; }
     else if (Math.abs(touch.fireDx) > 12) target = clamp(touch.fireDx / 80, -1, 1) * 1.22;
     else {
       const t = autoTarget(p);
       if (t) { target = Math.atan2(t.x - p.x, -(t.z - p.z)); dist = Math.hypot(t.x - p.x, t.z - p.z); p.lockOn = t; }
     }
-    aimAngle += (target - aimAngle) * Math.min(1, dt * 12);
+    aimAngle = lerpAngle(aimAngle, target, Math.min(1, dt * 12));
     p.aimDist += (dist - p.aimDist) * Math.min(1, dt * 10);
     aim.set(p.x + Math.sin(aimAngle) * p.aimDist, 0.5, p.z - Math.cos(aimAngle) * p.aimDist);
   } else {
@@ -713,7 +754,7 @@ function updatePlayer(dt) {
   }
 
   if (p.reticle) {
-    const r = p.reticle; r.visible = p.depth < 0.3;
+    const r = p.reticle; r.visible = (touchMode || pad.active) && p.depth < 0.3;
     r.position.set(aim.x, 0.45, aim.z);
     r.rotation.z += dt * (p.lockOn ? 3 : 0.8);
     r.scale.setScalar(p.lockOn ? 1 + Math.sin(state.t * 10) * 0.08 : 1);
@@ -870,6 +911,7 @@ function loop(now) {
   frame(dt);
 }
 function frame(dt) {
+  pollPad();
   if (menuOpen && state.mode !== 'title') { renderer.render(scene, camera); return; } // メニュー中は一時停止
   state.t += dt;
   if (state.mode === 'title') {
@@ -926,7 +968,7 @@ $('menu').addEventListener('click', e => { if (e.target === $('menu')) closeMenu
 
 // デバッグ用（ブラウザのコンソールから状態確認）
 window.__ws = { state, world, get player() { return player; }, CFG, keys, scene, camera, renderer, makeCreature, makeOak, makePalm,
-  setFiring(v) { firing = v; }, setAim(p) { debugAim = p; }, trySpecial, setBomb(v) { rightBomb = v; }, step(sec) { for (let i = 0; i < sec * 60; i++) frame(1 / 60); } };
+  pad, pollPad, setFiring(v) { firing = v; }, setAim(p) { debugAim = p; }, trySpecial, setBomb(v) { rightBomb = v; }, step(sec) { for (let i = 0; i < sec * 60; i++) frame(1 / 60); } };
 
 buildShowcase();
 requestAnimationFrame(loop);
