@@ -125,6 +125,10 @@
   .hidrow { display: none; } body.hid:not(.touch) .hidrow { display: flex; }
   body.gyro #hidBtn { background: #3ccf7a; color: #fff; }
   body.gyro #hidBtn::after { content: ' ✓'; }
+  .sensrow { display: none; align-items: center; gap: 10px; margin-top: 10px; font-weight: 800; }
+  body.hid:not(.touch) .sensrow { display: flex; }
+  .sensrow input { flex: 1; accent-color: #2fa8ff; height: 28px; }
+  .sensrow b { min-width: 44px; text-align: right; }
   body:not(.playing) #menuQuit { display: none; }
   #btnAim.on { background: #8ff0ff; }
   #result { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; flex-direction: column; background: rgba(0,30,60,.6); color: #fff; }
@@ -198,7 +202,7 @@
     <table class="ctl-pc">
       <tr><th colspan="2">ゲームコントローラー</th></tr>
       <tr><th>移動</th><td>左スティック ／ 十字キー</td></tr>
-      <tr><th>照準</th><td>右スティック ／ Switch Pro コンはジャイロ（下の「ジャイロ（Proコン）」でつなぐ。右スティック押し込みで正面に戻す）</td></tr>
+      <tr><th>照準</th><td>右スティック ／ Switch Pro コンはジャイロ（下の「ジャイロ（Proコン）」でつなぐ。右スティック押し込みで正面に戻す。反応の速さは「ジャイロ感度」で変えられる）</td></tr>
       <tr><th>撃つ</th><td>RT ／ A</td></tr>
       <tr><th>潜る</th><td>LT ／ B</td></tr>
       <tr><th>ボム</th><td>RB ／ X</td></tr>
@@ -231,11 +235,12 @@
       <li>STAGE 1 は赤いサカナだけ。STAGE 2 から森の木が弾を撃つ。STAGE 3 でボムを投げるイカ、STAGE 4 で森からもボム、STAGE 5 でフグが出てくる。最後にボス</li>
     </ul>
     <div class="mbtns hidrow"><button id="hidBtn">ジャイロ（Proコン）</button></div>
+    <div class="sensrow"><span>ジャイロ感度</span><input type="range" id="gyroSens" min="0.5" max="3" step="0.1"><b id="gyroSensTxt">×1.0</b></div>
     <div class="mbtns"><button id="menuClose">とじる</button><button id="menuQuit">タイトルへ</button></div>
   </div>
 </div>
 
 <div id="loadErr"></div>
-<script src="src/boot.js?v=7"></script>
+<script src="src/boot.js?v=8"></script>
 </body>
 </html>

@@ -171,6 +171,10 @@ const dz = v => Math.abs(v) < 0.2 ? 0 : v;
 const HID_FILTER = [{ vendorId: 0x057e, productId: 0x2009 }];
 const GYRO_DPS = 0.061; // 生値 1 あたりの角速度（度/秒）
 const hidPad = { dev: null, gp: null, yaw: 0, bias: 0, biasN: 0, cnt: 0 };
+// ジャイロ感度：×1.0 で 25° 向けると照準が端（±75°）まで行く。メニューのスライダーで ×0.5〜×3 に変えられ、端末に保存する
+const GYRO_FULL = 25;
+let gyroSens = clamp(parseFloat(localStorage.getItem('ws.gyroSens')) || 1, 0.5, 3);
+const gyroLimit = () => GYRO_FULL / gyroSens; // 照準が端に着くときの角度（度）
 const wait = ms => new Promise(r => setTimeout(r, ms));
 async function hidSub(id, args) {
   const d = new Uint8Array(48);
@@ -206,8 +210,9 @@ function hidReport(e) {
   gz /= 3;
   if (hidPad.biasN < 40) { if (Math.abs(gz) < 6) { hidPad.bias += (gz - hidPad.bias) / (++hidPad.biasN); } return; } // つないだ直後に静止時のずれを測る
   let w = gz - hidPad.bias;
-  if (Math.abs(w) < 1.2) { hidPad.bias += w * 0.01; w = 0; } // 止まっているときはずれを少しずつ補正
-  hidPad.yaw = clamp(hidPad.yaw + w * 0.015, -50, 50); // 度。±50° で照準は端まで
+  if (Math.abs(w) < 0.6) { hidPad.bias += w * 0.01; w = 0; } // 止まっているときはずれを少しずつ補正
+  const lim = gyroLimit();
+  hidPad.yaw = clamp(hidPad.yaw + w * 0.015, -lim, lim); // 端を越えて回した分は捨てる（戻せばすぐ反応する）
 }
 // 接続できない理由は画面下のエラー表示で知らせる（原因を伝えるための表示なので CLAUDE.md のルールの対象外）
 async function hidConnect() {
@@ -761,7 +766,7 @@ function updatePlayer(dt) {
     // 3. 自動：前方のいちばん近い敵（いなければ木）に向ける。何もいなければ正面
     let target = 0, dist = 10; p.lockOn = null;
     if (pad.active && Math.hypot(pad.rx, pad.ry) > 0.35) target = Math.atan2(pad.rx, -pad.ry);
-    else if (pad.active && hidPad.dev) target = -hidPad.yaw / 50 * 1.3; // 右に向けると右を狙う
+    else if (pad.active && hidPad.dev) target = -hidPad.yaw / gyroLimit() * 1.3; // 右に向けると右を狙う
     else if (pad.active) target = 0;
     else if (tilt !== null) { if (tiltBase === null) tiltBase = tilt; target = clamp((tilt - tiltBase) / 35, -1, 1) * 1.22; }
     else if (Math.abs(touch.fireDx) > 12) target = clamp(touch.fireDx / 80, -1, 1) * 1.22;
@@ -769,7 +774,7 @@ function updatePlayer(dt) {
       const t = autoTarget(p);
       if (t) { target = Math.atan2(t.x - p.x, -(t.z - p.z)); dist = Math.hypot(t.x - p.x, t.z - p.z); p.lockOn = t; }
     }
-    aimAngle = lerpAngle(aimAngle, target, Math.min(1, dt * 12));
+    aimAngle = lerpAngle(aimAngle, target, Math.min(1, dt * (pad.active && hidPad.dev ? 45 : 12))); // ジャイロはほぼ遅れなく追従
     p.aimDist += (dist - p.aimDist) * Math.min(1, dt * 10);
     aim.set(p.x + Math.sin(aimAngle) * p.aimDist, 0.5, p.z - Math.cos(aimAngle) * p.aimDist);
   } else {
@@ -1033,7 +1038,11 @@ function openMenu() {
 function closeMenu() { menuOpen = false; $('menu').classList.remove('show'); }
 $('menuBtn').addEventListener('click', () => menuOpen ? closeMenu() : openMenu());
 $('menuClose').addEventListener('click', closeMenu);
-$('hidBtn').addEventListener('click', () => { if (navigator.hid) hidConnect(); });
+$('hidBtn').addEventListener('click', () => hidConnect());
+const sensEl = $('gyroSens'), sensTxt = $('gyroSensTxt');
+const showSens = () => { sensEl.value = gyroSens; sensTxt.textContent = '×' + gyroSens.toFixed(1); };
+sensEl.addEventListener('input', () => { gyroSens = +sensEl.value; hidPad.yaw = clamp(hidPad.yaw, -gyroLimit(), gyroLimit()); localStorage.setItem('ws.gyroSens', gyroSens); showSens(); });
+showSens();
 $('menuQuit').addEventListener('click', () => { closeMenu(); toTitle(); });
 $('menu').addEventListener('click', e => { if (e.target === $('menu')) closeMenu(); });
 
