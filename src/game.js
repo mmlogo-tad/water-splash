@@ -130,11 +130,13 @@ addEventListener('mousemove', e => { mouse.set(e.clientX / innerWidth * 2 - 1, -
 renderer.domElement.addEventListener('mousedown', e => { initAudio(); if (touchMode) return; if (e.button === 0) firing = true; if (e.button === 2) rightBomb = true; });
 addEventListener('mouseup', e => { if (e.button === 0) firing = false; if (e.button === 2) rightBomb = false; });
 addEventListener('contextmenu', e => e.preventDefault());
-addEventListener('blur', () => { firing = false; rightBomb = false; for (const k in keys) keys[k] = false; if (typeof touch !== 'undefined') { touch.dive = touch.fire = touch.bomb = false; } });
+addEventListener('blur', () => { firing = false; rightBomb = false; for (const k in keys) keys[k] = false; if (typeof touch !== 'undefined') touch.bomb = false; });
 
-// ---------- スマホ：左半分＝タッチした所を中心に十字操作 / 右半分＝潜る・撃つ（同時押しでスペシャル） ----------
+// ---------- スマホ：画面のどこでもタッチした所を中心に十字操作。短いタップで潜る⇔浮かぶを切り替え。
+// 浮いている間は前方に敵・木がいれば自動で撃つ。ボムとスペシャル（SP 満タン時だけ出る）はボタン ----------
 const touchMode = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
-const touch = { id: null, cx: 0, cy: 0, x: 0, y: 0, dive: false, fire: false, bomb: false, fireX0: 0, fireDx: 0 };
+const touch = { id: null, cx: 0, cy: 0, x: 0, y: 0, t0: 0, moved: 0, diveOn: false, bomb: false };
+const TAP_MS = 260, TAP_PX = 14; // これより短く・動かさずに離したらタップ（潜る⇔浮かぶ）
 const STICK_R = 55;
 if (touchMode) {
   document.body.classList.add('touch');
@@ -149,25 +151,25 @@ if (touchMode) {
   };
   left.addEventListener('pointerdown', e => {
     if (touch.id !== null) return;
-    touch.id = e.pointerId; touch.cx = e.clientX; touch.cy = e.clientY; touch.x = touch.y = 0;
+    touch.id = e.pointerId; touch.cx = e.clientX; touch.cy = e.clientY; touch.x = touch.y = 0; touch.t0 = performance.now(); touch.moved = 0;
     try { left.setPointerCapture(e.pointerId); } catch {}
     stick.style.left = e.clientX + 'px'; stick.style.top = e.clientY + 'px'; stick.classList.add('show'); moveKnob();
   });
-  left.addEventListener('pointermove', e => { if (e.pointerId !== touch.id) return; touch.x = e.clientX - touch.cx; touch.y = e.clientY - touch.cy; moveKnob(); });
-  const endStick = e => { if (e.pointerId !== touch.id) return; touch.id = null; touch.x = touch.y = 0; stick.classList.remove('show'); };
+  left.addEventListener('pointermove', e => {
+    if (e.pointerId !== touch.id) return; touch.x = e.clientX - touch.cx; touch.y = e.clientY - touch.cy;
+    touch.moved = Math.max(touch.moved, Math.hypot(touch.x, touch.y)); moveKnob();
+  });
+  const endStick = e => {
+    if (e.pointerId !== touch.id) return;
+    if (e.type === 'pointerup' && performance.now() - touch.t0 < TAP_MS && touch.moved < TAP_PX && state.mode === 'play') touch.diveOn = !touch.diveOn;
+    touch.id = null; touch.x = touch.y = 0; stick.classList.remove('show');
+  };
   left.addEventListener('pointerup', endStick); left.addEventListener('pointercancel', endStick);
-  for (const [id, key] of [['btnDive', 'dive'], ['btnFire', 'fire'], ['btnBomb', 'bomb']]) {
-    const b = $(id);
-    b.addEventListener('pointerdown', e => {
-      e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch {} touch[key] = true; b.classList.add('on');
-      if (key === 'fire') { touch.fireX0 = e.clientX; touch.fireDx = 0; }
-      if (touch.dive && touch.fire && player && player.sp >= 100) trySpecial();
-    });
-    // 「撃つ」を押したまま左右にスライドすると照準を手動で動かせる（傾きセンサーが無いとき）
-    if (key === 'fire') b.addEventListener('pointermove', e => { if (touch.fire) touch.fireDx = e.clientX - touch.fireX0; });
-    const up = () => { touch[key] = false; b.classList.remove('on'); if (key === 'fire') touch.fireDx = 0; };
-    b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('lostpointercapture', up);
-  }
+  const bb = $('btnBomb');
+  bb.addEventListener('pointerdown', e => { e.preventDefault(); try { bb.setPointerCapture(e.pointerId); } catch {} touch.bomb = true; bb.classList.add('on'); });
+  const up = () => { touch.bomb = false; bb.classList.remove('on'); };
+  bb.addEventListener('pointerup', up); bb.addEventListener('pointercancel', up); bb.addEventListener('lostpointercapture', up);
+  $('btnSp').addEventListener('pointerdown', e => { e.preventDefault(); trySpecial(); });
   $('btnAim').addEventListener('pointerdown', e => { e.preventDefault(); tiltBase = null; $('btnAim').classList.add('on'); setTimeout(() => $('btnAim').classList.remove('on'), 300); });
 }
 
@@ -798,8 +800,10 @@ function updatePlayer(dt) {
     if (d > 8) { const m = Math.min(1, (d - 8) / (STICK_R - 8)); mx = touch.x / d * m; mz = touch.y / d * m; len = 1; }
   }
   if (pad.mx || pad.mz) { mx = pad.mx; mz = pad.mz; len = Math.max(1, Math.hypot(mx, mz)); }
-  const wantDive = keys.Space || keys.ShiftLeft || touch.dive || pad.dive;
-  const fireOn = firing || touch.fire || pad.fire;
+  const wantDive = keys.Space || keys.ShiftLeft || (touchMode && touch.diveOn) || pad.dive;
+  // スマホは浮いている間、前方に敵か木がいれば自動で撃つ
+  const autoFire = touchMode && !pad.active && !touch.diveOn && !!autoTarget(p);
+  const fireOn = firing || autoFire || pad.fire;
   const bombOn = rightBomb || keys.KeyQ || touch.bomb || pad.bomb;
   p.depth += ((wantDive ? 1 : 0) - p.depth) * Math.min(1, dt * 7);
   const under = p.depth > 0.6;
@@ -829,14 +833,12 @@ function updatePlayer(dt) {
     // 照準の決め方（優先順）
     // 0. コントローラー：右スティック → ジャイロ（Pro コン）→ 正面。コントローラーでは自動照準しない
     // 1. 傾きセンサー：基準（開始時・リセット時の傾き）から ±35° で左右 ±70° まで向ける
-    // 2. 「撃つ」を押したまま左右スライド：80px で ±70°
     // 3. 自動：前方のいちばん近い敵（いなければ木）に向ける。何もいなければ正面
     let target = 0, dist = 10; p.lockOn = null;
     if (pad.active && Math.hypot(pad.rx, pad.ry) > 0.35) target = Math.atan2(pad.rx, -pad.ry);
     else if (pad.active && hidPad.dev) target = -hidPad.yaw / gyroLimit() * 1.3; // 右に向けると右を狙う
     else if (pad.active) target = 0;
     else if (tilt !== null) { if (tiltBase === null) tiltBase = tilt; target = clamp((tilt - tiltBase) / 35, -1, 1) * 1.22; }
-    else if (Math.abs(touch.fireDx) > 12) target = clamp(touch.fireDx / 80, -1, 1) * 1.22;
     else {
       const t = autoTarget(p);
       if (t) { target = Math.atan2(t.x - p.x, -(t.z - p.z)); dist = Math.hypot(t.x - p.x, t.z - p.z); p.lockOn = t; }
@@ -879,7 +881,7 @@ function updatePlayer(dt) {
         }
       }
       sfx(p.weapon === 'beam' ? 'zap' : 'shoot');
-    } else tankEmpty();
+    } else tankEmpty(autoFire);
   }
   // サブ攻撃：ボム（全キャラ共通）
   if (bombOn && canShoot && p.bombCd <= 0) {
@@ -964,8 +966,8 @@ function takeItem(type) {
   const el = $(type === 'heal' ? 'hpRow' : 'buff_' + type); el.classList.remove('got'); void el.offsetWidth; el.classList.add('got');
 }
 let emptyCd = 0;
-function tankEmpty() {
-  if (emptyCd > 0) return; emptyCd = 0.4; sfx('empty');
+function tankEmpty(quiet) {
+  if (emptyCd > 0) return; emptyCd = 0.4; if (!quiet) sfx('empty'); // 自動射撃中は音を鳴らさずゲージの点滅だけ
   $('tankRow').classList.add('blink'); setTimeout(() => $('tankRow').classList.remove('blink'), 1200);
 }
 
@@ -1011,7 +1013,7 @@ function clearWorld() {
 
 function startGame(type) {
   if (touchMode) enableTilt();
-  tiltBase = null; aimAngle = 0; hidPad.yaw = 0;
+  tiltBase = null; aimAngle = 0; hidPad.yaw = 0; touch.diveOn = false;
   initAudio(); clearWorld();
   showcase.forEach(o => scene.remove(o)); showcase.length = 0;
   player = createPlayer(type); $('wMainName').textContent = WEAPONS[CHARS[type].weapon].name;
@@ -1142,7 +1144,7 @@ let menuOpen = false;
 function openMenu() {
   menuOpen = true; $('menu').classList.add('show');
   firing = false; rightBomb = false; for (const k in keys) keys[k] = false;
-  touch.dive = touch.fire = touch.bomb = false; touch.id = null; $('stick').classList.remove('show');
+  touch.bomb = false; touch.id = null; $('stick').classList.remove('show');
 }
 function closeMenu() { menuOpen = false; $('menu').classList.remove('show'); }
 $('menuBtn').addEventListener('click', () => menuOpen ? closeMenu() : openMenu());
