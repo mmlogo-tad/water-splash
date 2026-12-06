@@ -26,6 +26,20 @@
   #spFill { background: linear-gradient(90deg,#ffb703,#ffe066); }
   #spRow.ready .bar { box-shadow: 0 0 12px 3px #ffd23f; }
   .row.dim { opacity: .35; }
+  #hpRow.got .bar { animation: gotHeal .6s; }
+  @keyframes gotHeal { 0%,60% { box-shadow: 0 0 14px 4px #7dffb0; } }
+  #buffs { display: flex; gap: 6px; margin-top: 4px; }
+  #buffs:not(:has(.on)) { display: none; }
+  .buff { display: none; width: 40px; padding: 3px 0 4px; border-radius: 9px; background: rgba(255,255,255,.15); text-align: center; }
+  .buff.on { display: block; }
+  .buff svg { width: 20px; height: 20px; display: block; margin: 0 auto 2px; }
+  .buff i { display: block; height: 4px; margin: 0 5px; border-radius: 2px; background: currentColor; }
+  #buff_double { color: #ffa62b; } #buff_speed { color: #5dff9a; } #buff_shield { color: #6fd6ff; }
+  .buff svg * { fill: currentColor; stroke: currentColor; }
+  #buff_shield svg circle { fill: none; }
+  .buff.got { animation: gotBuff .5s; }
+  @keyframes gotBuff { 0% { transform: scale(1.6); } }
+  .buff.ending { animation: blink .2s infinite alternate; }
   .row.blink { animation: blink .25s infinite alternate; }
   @keyframes blink { to { opacity: .25; } }
 
@@ -149,9 +163,14 @@
 <div class="layer" id="hud">
   <div class="panel">
     <div class="who" id="charName">タコ</div>
-    <div class="row"><span class="lbl">HP</span><div class="bar"><div id="hpFill"></div></div><span class="num" id="hpTxt"></span></div>
+    <div class="row" id="hpRow"><span class="lbl">HP</span><div class="bar"><div id="hpFill"></div></div><span class="num" id="hpTxt"></span></div>
     <div class="row" id="tankRow"><span class="lbl">水</span><div class="bar"><div id="tankFill"></div></div><span class="num" id="tankTxt"></span></div>
     <div class="row" id="spRow"><span class="lbl">SP</span><div class="bar"><div id="spFill"></div></div><span class="num"></span></div>
+    <div id="buffs">
+      <div class="buff" id="buff_double"><svg viewBox="0 0 24 24"><circle cx="7" cy="12" r="4.5"/><circle cx="17" cy="12" r="4.5"/></svg><i></i></div>
+      <div class="buff" id="buff_speed"><svg viewBox="0 0 24 24"><path d="M3 5l8 7-8 7zM12 5l8 7-8 7z"/></svg><i></i></div>
+      <div class="buff" id="buff_shield"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5" fill="none" stroke-width="3.5"/></svg><i></i></div>
+    </div>
   </div>
   <div id="progress"><div id="progFill"></div></div>
   <div id="bossBar"><span id="bossName"></span><div class="bar"><div id="bossFill"></div></div></div>
@@ -223,6 +242,15 @@
       <li>ずっと潜っていられるが、潜りっぱなしだと敵が集まってくる</li>
       <li>敵を撃つと SP が溜まり、満タンでスペシャルが使える</li>
       <li>撃てる武器はキャラで決まっている。ボムはどのキャラも使える</li>
+      <li>STAGE 3 からは、弾に気づいた敵が潜ってかわすことがある。潜った敵にはボムが当たる</li>
+    </ul>
+    <h3>アイテム</h3>
+    <ul>
+      <li>敵や木を倒すと、泡に入ったアイテムが出ることがある。触れると取れる</li>
+      <li>ピンクの十字：HP 回復</li>
+      <li>オレンジの玉 2 つ：しばらく弾が 2 連になる</li>
+      <li>緑の矢印：しばらく弾が速くなる</li>
+      <li>水色の輪：しばらくバリアで守られる</li>
     </ul>
     <h3>キャラ</h3>
     <ul>
@@ -241,6 +269,6 @@
 </div>
 
 <div id="loadErr"></div>
-<script src="src/boot.js?v=8"></script>
+<script src="src/boot.js?v=9"></script>
 </body>
 </html>

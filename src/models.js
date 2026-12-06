@@ -203,5 +203,28 @@ function makeCoral() {
   return finalize(g);
 }
 
-window.WSM = { mat, setFlash, makeOctopus, makeSquid, makeFish, makePuffer, makeCreature, makeOak, makePalm, makeBush, makeRock, makeCoral };
+// アイテム：色つきの泡の中に形で種類が分かるしるし（heal＝十字 / double＝玉2つ / speed＝矢印 / shield＝輪）
+const ITEM_COLORS = { heal: 0xff5d8f, double: 0xffa62b, speed: 0x5dff9a, shield: 0x6fd6ff };
+function makeItem(type) {
+  const g = new THREE.Group(); const col = ITEM_COLORS[type];
+  const m = mat(col, { emissive: col, emissiveIntensity: 0.55, roughness: 0.3 });
+  const icon = new THREE.Group(); g.add(icon);
+  if (type === 'heal') {
+    icon.add(new THREE.Mesh(G('itBoxA', () => new THREE.BoxGeometry(0.75, 0.24, 0.24)), m));
+    icon.add(new THREE.Mesh(G('itBoxB', () => new THREE.BoxGeometry(0.24, 0.75, 0.24)), m));
+  } else if (type === 'double') {
+    for (const s of [-1, 1]) { const b = new THREE.Mesh(G('itBall', () => new THREE.SphereGeometry(0.2, 12, 8)), m); b.position.x = s * 0.24; icon.add(b); }
+  } else if (type === 'speed') {
+    for (const y of [-0.12, 0.2]) { const c = new THREE.Mesh(G('itCone', () => new THREE.ConeGeometry(0.26, 0.3, 4)), m); c.position.y = y; icon.add(c); }
+  } else {
+    icon.add(new THREE.Mesh(G('itRing', () => new THREE.TorusGeometry(0.32, 0.08, 8, 20)), m));
+  }
+  const shell = new THREE.Mesh(G('itShell', () => new THREE.SphereGeometry(0.62, 18, 12)),
+    new THREE.MeshStandardMaterial({ color: col, transparent: true, opacity: 0.28, roughness: 0.1, emissive: col, emissiveIntensity: 0.25, depthWrite: false }));
+  g.add(shell);
+  g.userData.anim = t => { icon.rotation.y = t * 2.4; shell.scale.setScalar(1 + Math.sin(t * 6) * 0.06); };
+  return finalize(g);
+}
+
+window.WSM = { mat, setFlash, makeOctopus, makeSquid, makeFish, makePuffer, makeCreature, makeOak, makePalm, makeBush, makeRock, makeCoral, makeItem, ITEM_COLORS };
 })();

@@ -1,7 +1,7 @@
 // 通常のスクリプト（ES モジュールではない）。Claude の Android アプリはモジュールを読み込めないため。
 (function () {
 'use strict';
-const { makeCreature, makeOak, makePalm, makeBush, makeRock, setFlash } = window.WSM;
+const { makeCreature, makeOak, makePalm, makeBush, makeRock, makeItem, ITEM_COLORS, setFlash } = window.WSM;
 
 const $ = id => document.getElementById(id);
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -40,6 +40,16 @@ const ENEMY = {
   puffer:  { name: 'フグ', color: 0xffc93c, hp: 16, speed: 2.5, radius: 1.0, score: 250 },
 };
 const SP_GAIN = 0.55;
+// 敵の潜水回避：ステージごとの「弾が近づいたときに潜ってかわす確率」（STAGE 1〜5）。潜っている敵にもボムは当たる
+const ENEMY_DODGE = [0, 0, 0.25, 0.4, 0.55];
+// アイテム：倒した敵・木から落ちる。time＝効果時間（秒）
+const ITEMS = {
+  heal:   { weight: 3, amount: 0.35 },   // HP を最大値の 35% 回復
+  double: { weight: 2, time: 10 },       // メイン武器が 2 連射
+  speed:  { weight: 2, time: 10, mul: 1.7 }, // 弾の速さ 1.7 倍
+  shield: { weight: 1.5, time: 5 },      // バリア
+};
+const ITEM_DROP = { enemy: 0.18, tree: 0.12, boss: 1 };
 // 難易度カーブ：進行度 0→1 で攻撃間隔が 1.8倍 → 1.0倍 に縮む
 const prog = () => state.bossPhase ? 1 : Math.min(1, state.dist / CFG.stageLength);
 const cdr = (a, b) => rand(a, b) * (1.8 - 0.8 * prog());
@@ -98,7 +108,7 @@ const state = {
   mode: 'title', t: 0, camZ: 0, dist: 0, scroll: 0, score: 0, shake: 0,
   stage: 0, bossPhase: false, boss: null, nextWave: 0, nextTree: 0, nextDecor: 0, playT: 0, clearT: -1,
 };
-const world = { enemies: [], trees: [], bullets: [], bombs: [], fx: [], decor: [] };
+const world = { enemies: [], trees: [], bullets: [], bombs: [], fx: [], decor: [], items: [] };
 let player = null;
 const targets = () => world.enemies.concat(world.trees);
 
@@ -348,6 +358,7 @@ const SFX = {
   special: () => { tone('sawtooth', 200, 1200, 0.6, 0.1); noise(0.6, 0.1, 3000, 'highpass'); },
   kill: () => tone('triangle', 700, 1400, 0.15, 0.08),
   charge: () => tone('sine', 300, 900, 0.9, 0.05),
+  item: () => { tone('triangle', 660, 1320, 0.1, 0.08); setTimeout(() => tone('triangle', 990, 1980, 0.14, 0.07), 80); },
 };
 let lastSfx = {};
 function sfx(n) { if (!ac) return; const now = performance.now(); if (now - (lastSfx[n] || 0) < 40) return; lastSfx[n] = now; SFX[n](); }
@@ -427,7 +438,7 @@ function spawnEnemy(species, opts = {}) {
     kind: 'enemy', species, d, obj, x: opts.x ?? rand(-7, 7), z: opts.z ?? state.camZ - 50, rel: opts.rel ?? rand(-21, -9),
     hp: opts.hp ?? d.hp, radius: d.radius * sc, cd: rand(1.0, 2.2), t: rand(0, 10), tx: rand(-7, 7), retarget: 0,
     burst: 0, burstCd: 0, beamState: 'idle', beamT: 0, beamDir: new THREE.Vector3(0, 0, 1), beamW: opts.boss ? 1.3 : 0.6,
-    boss: !!opts.boss, score: d.score * (opts.boss ? 25 : 1), flash: 0, inflate: 0, phase: 0, phaseT: 3, scale: sc, seed: rand(0, 9),
+    boss: !!opts.boss, score: d.score * (opts.boss ? 25 : 1), flash: 0, inflate: 0, phase: 0, phaseT: 3, scale: sc, seed: rand(0, 9), depth: 0, diveT: 0, diveCd: rand(0.5, 1.5),
   };
   e.maxHp = e.hp; e.obj.position.set(e.x, 0, e.z);
   world.enemies.push(e); return e;
@@ -513,7 +524,8 @@ function updateEnemies(dt) {
     const yaw = Math.atan2(-(player.x - e.x), -(player.z - e.z));
     if (e.beamState === 'idle') e.obj.rotation.y = lerpAngle(e.obj.rotation.y, yaw, Math.min(1, dt * 5));
     else e.obj.rotation.y = Math.atan2(-e.beamDir.x, -e.beamDir.z);
-    e.obj.position.set(e.x, waveY(e.x, e.z, state.t) * 0.9 - 0.15 * e.scale, e.z);
+    updateEnemyDive(e, dt);
+    e.obj.position.set(e.x, (waveY(e.x, e.z, state.t) * 0.9 - 0.15 * e.scale) * (1 - e.depth) + (CFG.diveY - 0.3) * e.depth, e.z);
     e.obj.userData.anim(e.t, 1.5);
     if (e.flash > 0) { e.flash -= dt; setFlash(e.obj, e.flash > 0 ? 0.9 : 0); }
 
@@ -521,6 +533,7 @@ function updateEnemies(dt) {
     if (e.beamState !== 'idle') { updateEnemyBeam(e, dt); continue; }
 
     if (e.boss) { updateBoss(e, dt); continue; }
+    if (e.depth > 0.3) continue; // 潜っている間は撃たない
     switch (e.species) {
       case 'fish':
         if (e.cd <= 0) { e.burst = prog() < 0.3 ? 2 : 3; e.cd = cdr(1.8, 2.6); }
@@ -540,6 +553,26 @@ function updateEnemies(dt) {
         }
         break;
     }
+  }
+}
+
+// 潜水回避：自分に向かってくるプレイヤーの弾に気づくと、確率で潜ってかわす
+function updateEnemyDive(e, dt) {
+  e.depth += ((e.diveT > 0 ? 1 : 0) - e.depth) * Math.min(1, dt * 9);
+  if (e.diveT > 0) {
+    if ((e.diveT -= dt) <= 0) { burst(e.x, 0.2, e.z, 8, 0xdff6ff, 3, 0.12, 0.5); e.diveCd = rand(1.6, 3); }
+    else if (Math.random() < dt * 8) burst(e.x + rand(-0.4, 0.4), -0.8, e.z, 1, 0xe0faff, 1.2, 0.09, 0.5);
+    return;
+  }
+  const chance = ENEMY_DODGE[state.stage];
+  if (!chance || e.boss || e.beamState !== 'idle' || e.inflate > 0 || state.mode !== 'play' || (e.diveCd -= dt) > 0) return;
+  for (const b of world.bullets) {
+    if (b.owner !== 'player') continue;
+    const dx = e.x - b.x, dz = e.z - b.z, d = Math.hypot(dx, dz), v = Math.hypot(b.vx, b.vz) || 1;
+    if (d > 7 || (dx * b.vx + dz * b.vz) / v < d * 0.85) continue; // 近くて、こちらへ向かっている弾だけ
+    if (Math.random() < chance) { e.diveT = rand(0.8, 1.3); burst(e.x, 0.2, e.z, 10, 0xdff6ff, 3.5, 0.13, 0.6); sfx('splash'); }
+    else e.diveCd = 0.7; // かわし損ねたら少しの間は判定しない
+    return;
   }
 }
 
@@ -603,6 +636,7 @@ function updateBullets(dt) {
       for (const t of tg) {
         if (t.dead) continue;
         if (b.pierce && b.pierce.has(t)) continue;
+        if (t.depth > 0.5) continue; // 潜った敵には弾が当たらない（ボムは当たる）
         if ((t.x - b.x) ** 2 + (t.z - b.z) ** 2 < (t.radius + b.r) ** 2) {
           damageTarget(t, b.dmg); burst(b.x, 0.5, b.z, 4, 0xbff0ff, 2.5, 0.08, 0.4); sfx('hit');
           if (b.pierce) b.pierce.add(t); else { b.dead = true; break; }
@@ -674,6 +708,7 @@ function killTarget(t) {
   if (t.kind === 'tree') { burst(t.x, 2.5, t.z, 18, 0x3fae4a, 5, 0.2, 1); burst(t.x, 1, t.z, 8, 0x7a4b2a, 4, 0.18, 0.8); }
   else { explosionFx(t.x, t.z, t.boss ? 6 : 1.6, 0xffffff); burst(t.x, 0.8, t.z, t.boss ? 40 : 12, t.d.color, t.boss ? 9 : 5, 0.16, 1); }
   if (t.boss) { state.shake = 1.2; state.clearT = 1.8; $('bossBar').classList.remove('show'); }
+  if (state.mode === 'play' && Math.random() < ITEM_DROP[t.boss ? 'boss' : t.kind]) spawnItem(t.kind === 'tree' ? t.x - Math.sign(t.x) * 3.5 : t.x, t.z);
 }
 function damagePlayer(dmg, ignoreInvuln = false) {
   if (state.mode !== 'play' || player.barrierT > 0 || (player.invuln > 0 && !ignoreInvuln)) return;
@@ -697,7 +732,7 @@ function createPlayer(type) {
   bubble.visible = false; scene.add(bubble);
   const reticle = makeReticle();
   return { type, c, obj, beam, core, bubble, reticle, aimDist: 10, lockOn: null, x: 0, z: state.camZ - 1, vx: 0, vz: 0, depth: 0, hp: c.hp, tank: c.tankMax, alert: 0, underT: 0,
-    sp: 0, weapon: c.weapon, fireCd: 0, bombCd: 0, invuln: 0, megaBeamT: 0, barrierT: 0, rushT: 0, rushCd: 0, rushA: 0, dir: new THREE.Vector3(0, 0, -1), wasUnder: false, bubbleT: 0 };
+    sp: 0, weapon: c.weapon, fireCd: 0, bombCd: 0, invuln: 0, megaBeamT: 0, barrierT: 0, rushT: 0, rushCd: 0, rushA: 0, doubleT: 0, speedT: 0, healFx: 0, dir: new THREE.Vector3(0, 0, -1), wasUnder: false, bubbleT: 0 };
 }
 
 // 的のような四角い照準（四隅のカギ＋中心の点）。水面に寝かせて表示
@@ -833,11 +868,17 @@ function updatePlayer(dt) {
     const w = WEAPONS[p.weapon];
     if (p.tank >= w.cost) {
       p.tank -= w.cost; p.fireCd = w.rate; flashSlot('wMain');
-      if (p.weapon === 'beam') { spawnBolt(ox + p.dir.x * w.len / 2, oz + p.dir.z * w.len / 2, p.dir, w); sfx('zap'); }
-      else {
-        const a = Math.atan2(p.dir.x, p.dir.z) + rand(-w.spread, w.spread);
-        spawnBullet(ox, oz, Math.sin(a) * w.speed, Math.cos(a) * w.speed, 'player', w.dmg, w.color, w.size); sfx('shoot');
+      const sm = p.speedT > 0 ? ITEMS.speed.mul : 1;
+      const offs = p.doubleT > 0 ? [-0.32, 0.32] : [0]; // 2 連：左右に並べて撃つ
+      for (const o of offs) {
+        const sx = ox - p.dir.z * o, sz = oz + p.dir.x * o;
+        if (p.weapon === 'beam') spawnBolt(sx + p.dir.x * w.len / 2, sz + p.dir.z * w.len / 2, p.dir, { ...w, speed: w.speed * sm });
+        else {
+          const a = Math.atan2(p.dir.x, p.dir.z) + rand(-w.spread, w.spread);
+          spawnBullet(sx, sz, Math.sin(a) * w.speed * sm, Math.cos(a) * w.speed * sm, 'player', w.dmg, w.color, w.size);
+        }
       }
+      sfx(p.weapon === 'beam' ? 'zap' : 'shoot');
     } else tankEmpty();
   }
   // サブ攻撃：ボム（全キャラ共通）
@@ -889,6 +930,38 @@ function updatePlayer(dt) {
     p.bubble.material.opacity = p.barrierT < 1.2 && Math.floor(state.t * 10) % 2 ? 0.1 : 0.3;
     for (const e of world.enemies) if (!e.dead && Math.hypot(e.x - p.x, e.z - p.z) < 1.8 + e.radius) damageTarget(e, 25 * dt);
   } else p.bubble.visible = false;
+  p.doubleT = Math.max(0, p.doubleT - dt); p.speedT = Math.max(0, p.speedT - dt);
+}
+
+// ================= アイテム =================
+function spawnItem(x, z, type) {
+  if (!type) {
+    let r = Math.random() * Object.values(ITEMS).reduce((a, b) => a + b.weight, 0);
+    for (const [k, v] of Object.entries(ITEMS)) { type = k; if ((r -= v.weight) < 0) break; }
+  }
+  const obj = makeItem(type); obj.scale.setScalar(1.35); scene.add(obj);
+  world.items.push({ type, obj, x: clamp(x, -CFG.laneHalf, CFG.laneHalf), z, t: rand(0, 6), life: 14 });
+}
+function updateItems(dt) {
+  for (const it of world.items) {
+    it.t += dt; it.life -= dt;
+    it.obj.position.set(it.x, 1.0 + waveY(it.x, it.z, state.t) * 0.8 + Math.sin(it.t * 3) * 0.12, it.z);
+    it.obj.userData.anim(it.t);
+    it.obj.visible = it.life > 3 || Math.floor(it.t * 8) % 2 === 0; // 消える前に点滅
+    if (player && state.mode === 'play' && Math.hypot(player.x - it.x, player.z - it.z) < 1.4) { takeItem(it.type); it.dead = true; }
+    if (it.life <= 0 || it.z > state.camZ + 14) it.dead = true;
+    if (it.dead) scene.remove(it.obj);
+  }
+  world.items = world.items.filter(it => !it.dead);
+}
+function takeItem(type) {
+  const p = player, I = ITEMS[type];
+  if (type === 'heal') p.hp = Math.min(p.c.hp, p.hp + p.c.hp * I.amount);
+  if (type === 'double') p.doubleT = I.time;
+  if (type === 'speed') p.speedT = I.time;
+  if (type === 'shield') p.barrierT = Math.max(p.barrierT, I.time);
+  burst(p.x, 0.8, p.z, 16, ITEM_COLORS[type], 4, 0.14, 0.7); sfx('item');
+  const el = $(type === 'heal' ? 'hpRow' : 'buff_' + type); el.classList.remove('got'); void el.offsetWidth; el.classList.add('got');
 }
 let emptyCd = 0;
 function tankEmpty() {
@@ -909,6 +982,10 @@ function updateHUD(dt) {
   fill('hpFill', p.hp / p.c.hp); fill('tankFill', p.tank / p.c.tankMax); fill('spFill', p.sp / 100);
   $('hpTxt').textContent = Math.max(0, Math.ceil(p.hp)); $('tankTxt').textContent = Math.floor(p.tank);
   $('spRow').classList.toggle('ready', p.sp >= 100);
+  for (const [k, T, max] of [['double', p.doubleT, ITEMS.double.time], ['speed', p.speedT, ITEMS.speed.time], ['shield', p.barrierT, Math.max(ITEMS.shield.time, 6)]]) {
+    const el = $('buff_' + k); el.classList.toggle('on', T > 0); el.classList.toggle('ending', T > 0 && T < 2.5);
+    el.querySelector('i').style.width = (clamp(T / max, 0, 1) * 100).toFixed(1) + '%';
+  }
   document.body.classList.toggle('spReady', p.sp >= 100);
   $('underwater').style.opacity = (p.depth * 0.85).toFixed(2);
   fill('progFill', state.dist / CFG.stageLength);
@@ -925,7 +1002,7 @@ function buildShowcase() {
   });
 }
 function clearWorld() {
-  for (const list of ['enemies', 'trees', 'bullets', 'bombs']) {
+  for (const list of ['enemies', 'trees', 'bullets', 'bombs', 'items']) {
     for (const e of world[list]) { scene.remove(e.obj); if (e.marker) scene.remove(e.marker); if (e.beamMesh) scene.remove(e.beamMesh); }
     world[list] = [];
   }
@@ -1031,7 +1108,7 @@ function frame(dt) {
     });
   } else {
     if (state.mode === 'play' || state.clearT > 0) update(dt);
-    if (state.mode !== 'title') { updateBullets(dt); updateBombs(dt); }
+    if (state.mode !== 'title') { updateBullets(dt); updateBombs(dt); updateItems(dt); }
   }
   updateDecor(); updateWater(state.t); updateFx(dt); updateCamera(dt); updateHUD(dt);
   renderer.render(scene, camera);
@@ -1080,7 +1157,7 @@ $('menu').addEventListener('click', e => { if (e.target === $('menu')) closeMenu
 
 // デバッグ用（ブラウザのコンソールから状態確認）
 window.__ws = { state, world, get player() { return player; }, CFG, keys, scene, camera, renderer, makeCreature, makeOak, makePalm,
-  pad, pollPad, hidPad, hidReport, setFiring(v) { firing = v; }, setAim(p) { debugAim = p; }, trySpecial, setBomb(v) { rightBomb = v; }, step(sec) { for (let i = 0; i < sec * 60; i++) frame(1 / 60); } };
+  pad, pollPad, hidPad, hidReport, setFiring(v) { firing = v; }, setAim(p) { debugAim = p; }, trySpecial, spawnItem, spawnEnemy, setBomb(v) { rightBomb = v; }, step(sec) { for (let i = 0; i < sec * 60; i++) frame(1 / 60); } };
 
 buildShowcase();
 requestAnimationFrame(loop);
