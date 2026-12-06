@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Water Splash! — プロトタイプ</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; touch-action: none; -webkit-user-select: none; -webkit-touch-callout: none; background: #0b3b5c; font-family: 'Segoe UI', 'Yu Gothic UI', 'Hiragino Sans', sans-serif; user-select: none; }
+  #app canvas { display: block; }
+  .layer { position: fixed; inset: 0; pointer-events: none; }
+  #underwater { background: radial-gradient(ellipse at center, rgba(10,90,160,0.15) 30%, rgba(5,40,110,0.75) 100%); opacity: 0; }
+  #hurt { background: radial-gradient(ellipse at center, transparent 40%, rgba(255,40,60,0.55) 100%); opacity: 0; transition: opacity .15s; }
+
+  #hud { display: none; color: #fff; text-shadow: 0 2px 3px rgba(0,0,0,.4); }
+  #hud.show { display: block; }
+  .panel { position: absolute; top: 14px; left: 14px; background: rgba(0,40,70,.45); border-radius: 14px; padding: 10px 12px; width: 280px; backdrop-filter: blur(3px); }
+  .panel .who { font-weight: 800; font-size: 15px; margin-bottom: 6px; }
+  .row { display: flex; align-items: center; gap: 8px; margin: 5px 0; transition: opacity .3s; }
+  .row .lbl { width: 34px; font-size: 12px; font-weight: 800; }
+  .row .num { width: 34px; font-size: 12px; text-align: right; font-weight: 700; }
+  .bar { flex: 1; height: 13px; background: rgba(255,255,255,.18); border-radius: 7px; overflow: hidden; }
+  .bar > div { height: 100%; width: 100%; border-radius: 7px; transition: width .08s; }
+  #hpFill { background: linear-gradient(90deg,#ff5d73,#ff9a8b); }
+  #tankFill { background: linear-gradient(90deg,#2fa8ff,#8ff0ff); }
+  #spFill { background: linear-gradient(90deg,#ffb703,#ffe066); }
+  #spRow.ready .bar { box-shadow: 0 0 12px 3px #ffd23f; }
+  .row.dim { opacity: .35; }
+  .row.blink { animation: blink .25s infinite alternate; }
+  @keyframes blink { to { opacity: .25; } }
+
+  #progress { position: absolute; top: 18px; left: 50%; transform: translateX(-50%); width: min(40vw, 420px); height: 10px; background: rgba(255,255,255,.25); border-radius: 5px; }
+  #progFill { height: 100%; background: linear-gradient(90deg,#7fe3ff,#fff); border-radius: 5px; width: 0; }
+  #progress::after { content: 'BOSS'; position: absolute; right: -44px; top: -4px; font-size: 12px; font-weight: 900; color: #ff6b81; }
+  #score { position: absolute; top: 12px; right: 18px; font-size: 26px; font-weight: 900; letter-spacing: 2px; font-variant-numeric: tabular-nums; }
+
+  #weapons { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; gap: 10px; }
+  .wslot { background: rgba(0,40,70,.5); border: 2px solid rgba(255,255,255,.25); border-radius: 12px; padding: 6px 14px; text-align: center; min-width: 96px; }
+  .wslot b { display: block; font-size: 15px; }
+  .wslot small { font-size: 11px; opacity: .8; }
+  .wslot.active { border-color: #8ff0ff; background: rgba(30,150,210,.6); box-shadow: 0 0 14px rgba(143,240,255,.6); }
+
+
+
+  #banner { position: fixed; top: 36%; left: 0; right: 0; text-align: center; font-size: 54px; font-weight: 900; color: #fff; opacity: 0; pointer-events: none; text-shadow: 0 4px 0 #0b6fa4, 0 8px 18px rgba(0,0,0,.4); letter-spacing: 2px; }
+  #banner.show { animation: bannerIn 2.2s ease forwards; }
+  #banner.boss { color: #ff6b81; text-shadow: 0 4px 0 #6b0f1f, 0 8px 18px rgba(0,0,0,.5); }
+  #banner.special { color: #ffe066; text-shadow: 0 4px 0 #a15c00, 0 8px 18px rgba(0,0,0,.4); }
+  @keyframes bannerIn { 0% { opacity: 0; transform: scale(1.6); } 15% { opacity: 1; transform: scale(1); } 75% { opacity: 1; } 100% { opacity: 0; transform: scale(.95); } }
+
+  #bossBar { position: absolute; top: 44px; left: 50%; transform: translateX(-50%); width: min(50vw, 520px); display: none; }
+  #bossBar.show { display: block; }
+  #bossName { display: block; text-align: center; font-weight: 900; font-size: 14px; color: #ffd0d8; margin-bottom: 3px; }
+  #bossBar .bar { height: 14px; border: 2px solid rgba(255,255,255,.6); }
+  #bossFill { background: linear-gradient(90deg,#c9184a,#ff758f); }
+
+  #title { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: 6vh 2vw 4vh; color: #fff; text-align: center; background: linear-gradient(180deg, rgba(0,50,90,.55), transparent 35%, transparent 60%, rgba(0,40,80,.7)); }
+  #title.hide { display: none; }
+  #title h1 { margin: 0; font-size: clamp(44px, 7vw, 84px); font-weight: 900; letter-spacing: 3px; color: #fff; text-shadow: 0 5px 0 #1592d1, 0 10px 24px rgba(0,0,0,.35); }
+  #cards { display: flex; gap: 16px; flex-wrap: wrap; justify-content: center; }
+  .card { pointer-events: auto; cursor: pointer; width: 210px; background: rgba(255,255,255,.93); border: 0; border-radius: 18px; padding: 14px 16px; text-align: left; font-family: inherit; color: #0b3b5c; box-shadow: 0 8px 20px rgba(0,0,0,.25); transition: transform .15s; }
+  .card:hover { transform: translateY(-6px) scale(1.03); }
+  .cname { font-size: 26px; font-weight: 900; text-shadow: 0 2px 0 rgba(0,0,0,.25); margin-bottom: 6px; }
+  .stat { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; margin: 4px 0; }
+  .stat span { width: 56px; }
+  .stat i { display: block; height: 8px; border-radius: 4px; background: linear-gradient(90deg,#2fa8ff,#8ff0ff); }
+  .csp { margin-top: 8px; font-size: 13px; font-weight: 800; color: #c26a00; }
+
+  /* ---------- スマホ用タッチ操作 ---------- */
+  #touchUI { display: none; }
+  body.touch #hud.show ~ #touchUI { display: block; }
+  #touchLeft { position: fixed; left: 0; top: 0; bottom: 0; width: 50%; }
+  #stick { position: fixed; width: 130px; height: 130px; margin: -65px 0 0 -65px; opacity: 0; pointer-events: none; transition: opacity .1s; }
+  #stick.show { opacity: 1; }
+  #stick::before, #stick::after { content: ''; position: absolute; background: rgba(255,255,255,.28); border: 2px solid rgba(255,255,255,.5); border-radius: 10px; }
+  #stick::before { left: 44px; top: 0; width: 42px; height: 130px; }
+  #stick::after { top: 44px; left: 0; height: 42px; width: 130px; }
+  #stickKnob { position: absolute; left: 40px; top: 40px; width: 50px; height: 50px; border-radius: 50%; background: rgba(143,240,255,.9); box-shadow: 0 2px 8px rgba(0,0,0,.35); z-index: 1; }
+  .tbtn { position: fixed; border-radius: 50%; border: 3px solid rgba(255,255,255,.75); color: #fff; font: inherit; font-weight: 900; text-shadow: 0 2px 2px rgba(0,0,0,.4); touch-action: none; }
+  #btnFire { right: max(18px, env(safe-area-inset-right)); bottom: max(26px, env(safe-area-inset-bottom)); width: 96px; height: 96px; font-size: 20px; background: rgba(47,168,255,.6); }
+  #btnDive { right: calc(max(18px, env(safe-area-inset-right)) + 108px); bottom: max(46px, env(safe-area-inset-bottom)); width: 80px; height: 80px; font-size: 17px; background: rgba(10,60,140,.6); }
+  .tbtn.on { transform: scale(.92); filter: brightness(1.35); }
+  body.spReady .tbtn { border-color: #ffe066; box-shadow: 0 0 16px 4px rgba(255,210,63,.75); }
+  body:not(.tilt) #btnAim { display: none; }
+  #btnAim { position: fixed; right: 10px; top: 92px; width: 44px; height: 44px; display: grid; place-items: center; color: #0b3b5c; background: rgba(255,255,255,.85); border: 0; border-radius: 50%; padding: 0; }
+  body.touch #weapons { bottom: auto; top: 56px; left: auto; right: 10px; transform: none; gap: 6px; }
+  body.touch .wslot { min-width: 0; padding: 4px 8px; pointer-events: auto; }
+  body.touch .wslot b { font-size: 12px; } body.touch .wslot small { display: none; }
+  body.touch .ctl-pc { display: none; }
+  body:not(.touch) .ctl-touch { display: none; }
+  @media (max-width: 720px) {
+    .panel { width: 190px; padding: 7px 9px; top: 8px; left: 8px; }
+    .panel .who { font-size: 13px; margin-bottom: 3px; }
+    #score { font-size: 18px; top: 8px; right: 10px; }
+    #progress { top: 14px; width: 22vw; left: 44%; }
+    #bossBar { top: 30px; width: 60vw; }
+    #banner { font-size: 30px; }
+    #cards { gap: 8px; }
+    .card { width: 30vw; max-width: 210px; padding: 9px 9px; }
+    .cname { font-size: 19px; }
+    .stat { font-size: 10px; } .stat span { width: 40px; }
+    .csp { font-size: 10px; }
+    #resultTitle { font-size: 40px; }
+  }
+  #loadErr { display: none; position: fixed; left: 8px; right: 8px; bottom: 8px; z-index: 50; background: #fff3f3; color: #a00; font-size: 13px; padding: 8px 12px; border-radius: 10px; word-break: break-all; }
+  #menuBtn { position: fixed; top: max(8px, env(safe-area-inset-top)); right: max(8px, env(safe-area-inset-right)); width: 42px; height: 42px; border: 0; border-radius: 12px; background: rgba(0,40,70,.55); display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 5px; cursor: pointer; z-index: 20; }
+  #menuBtn i { display: block; width: 20px; height: 3px; border-radius: 2px; background: #fff; }
+  #hud #score { right: 60px; }
+  #menu { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(0,25,50,.6); z-index: 30; padding: 16px; }
+  #menu.show { display: flex; }
+  #menu .sheet { background: #fff; color: #0b3b5c; border-radius: 18px; padding: 18px 22px; width: min(560px, 100%); max-height: 100%; overflow-y: auto; box-shadow: 0 12px 30px rgba(0,0,0,.35); }
+  #menu h2 { margin: 0 0 10px; font-size: 24px; font-weight: 900; }
+  #menu h3 { margin: 14px 0 4px; font-size: 16px; }
+  #menu table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  #menu th { text-align: left; white-space: nowrap; padding: 6px 12px 6px 0; vertical-align: top; color: #1592d1; }
+  #menu td { padding: 6px 0; border-bottom: 1px solid #e3eef5; }
+  #menu ul { margin: 0; padding-left: 1.2em; font-size: 14px; line-height: 1.7; }
+  #menu kbd { background: #e8f4fb; border-radius: 4px; padding: 0 5px; font-weight: 800; font-family: inherit; }
+  .mbtns { display: flex; gap: 10px; margin-top: 16px; }
+  .mbtns button { flex: 1; min-height: 44px; font: inherit; font-weight: 800; font-size: 16px; border: 0; border-radius: 12px; cursor: pointer; background: #e8f4fb; color: #0b3b5c; }
+  .mbtns #menuClose { background: #2fa8ff; color: #fff; }
+  body:not(.playing) #menuQuit { display: none; }
+  #btnAim.on { background: #8ff0ff; }
+  #result { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; flex-direction: column; background: rgba(0,30,60,.6); color: #fff; }
+  #result.show { display: flex; }
+  #resultTitle { font-size: 64px; font-weight: 900; margin: 0; }
+  #resultTitle.win { color: #ffe066; } #resultTitle.lose { color: #ff8fa3; }
+  #resultScore { font-size: 30px; font-weight: 800; margin: 8px 0 0; }
+  #resultSub { opacity: .8; margin: 4px 0 20px; }
+  #result button { pointer-events: auto; font: inherit; font-weight: 800; font-size: 18px; border: 0; border-radius: 14px; padding: 10px 26px; margin: 0 6px; cursor: pointer; background: #fff; color: #0b3b5c; }
+  #result button#retry { background: #2fa8ff; color: #fff; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div class="layer" id="underwater"></div>
+<div class="layer" id="hurt"></div>
+
+<div class="layer" id="hud">
+  <div class="panel">
+    <div class="who" id="charName">タコ</div>
+    <div class="row"><span class="lbl">HP</span><div class="bar"><div id="hpFill"></div></div><span class="num" id="hpTxt"></span></div>
+    <div class="row" id="tankRow"><span class="lbl">水</span><div class="bar"><div id="tankFill"></div></div><span class="num" id="tankTxt"></span></div>
+    <div class="row" id="spRow"><span class="lbl">SP</span><div class="bar"><div id="spFill"></div></div><span class="num"></span></div>
+  </div>
+  <div id="progress"><div id="progFill"></div></div>
+  <div id="bossBar"><span id="bossName"></span><div class="bar"><div id="bossFill"></div></div></div>
+  <div id="score">0000000</div>
+  <div id="weapons">
+    <div class="wslot active" data-w="pistol"><b>ピストル</b></div>
+    <div class="wslot" data-w="beam"><b>ビーム</b></div>
+    <div class="wslot" data-w="bomb"><b>ボム</b></div>
+  </div>
+</div>
+<div id="touchUI">
+  <div id="touchLeft"></div>
+  <div id="stick"><div id="stickKnob"></div></div>
+  <button id="btnDive" class="tbtn">潜る</button>
+  <button id="btnFire" class="tbtn">撃つ</button>
+  <button id="btnAim" aria-label="照準リセット"><svg viewBox="0 0 24 24" width="22" height="22"><circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="12" cy="12" r="2.2" fill="currentColor"/><path d="M12 1v5M12 18v5M1 12h5M18 12h5" stroke="currentColor" stroke-width="2.4"/></svg></button>
+</div>
+<div id="banner"></div>
+
+<div id="title">
+  <div>
+    <h1>Water Splash!</h1>
+  </div>
+  <div>
+    <div id="cards"></div>
+  </div>
+</div>
+
+<div id="result">
+  <h2 id="resultTitle"></h2>
+  <div id="resultScore"></div>
+  <div id="resultSub"></div>
+  <div><button id="retry">もう一度</button><button id="toTitle">キャラ選択へ</button></div>
+</div>
+
+<button id="menuBtn" aria-label="メニュー"><i></i><i></i><i></i></button>
+<div id="menu" role="dialog" aria-modal="true" aria-labelledby="menuTitle">
+  <div class="sheet">
+    <h2 id="menuTitle">あそびかた</h2>
+    <table class="ctl-pc">
+      <tr><th>移動</th><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> ／ 矢印キー</td></tr>
+      <tr><th>照準・発射</th><td>マウスで狙って左クリック</td></tr>
+      <tr><th>潜る</th><td><kbd>Space</kbd> ／ 右クリック（押している間）</td></tr>
+      <tr><th>武器切替</th><td><kbd>1</kbd> ピストル <kbd>2</kbd> ビーム <kbd>3</kbd> ボム ／ <kbd>Q</kbd></td></tr>
+      <tr><th>スペシャル</th><td>SP 満タンで <kbd>E</kbd></td></tr>
+      <tr><th>メニュー</th><td><kbd>Esc</kbd></td></tr>
+    </table>
+    <table class="ctl-touch">
+      <tr><th>移動</th><td>画面の左半分をタッチ → その場所を中心に十字操作</td></tr>
+      <tr><th>照準</th><td>スマホを左右に傾ける（右上の照準ボタンで正面を取り直し）。傾きが使えないときは近くの敵を自動で狙う。「撃つ」を押したまま左右にスライドすると手動で狙える</td></tr>
+      <tr><th>撃つ・潜る</th><td>右下のボタン（押している間）</td></tr>
+      <tr><th>武器切替</th><td>右上の武器をタップ</td></tr>
+      <tr><th>スペシャル</th><td>SP 満タンで「潜る」と「撃つ」を同時押し</td></tr>
+    </table>
+    <h3>ルール</h3>
+    <ul>
+      <li>潜ると水タンクが溜まる。潜っている間は撃てない</li>
+      <li>まっすぐ飛んでくる弾とビームは、潜ればかわせる</li>
+      <li>山なりのボムは赤い円に落ちて爆発する。潜っていても当たるので円から出る</li>
+      <li>ずっと潜っていられるが、潜りっぱなしだと敵が集まってくる</li>
+      <li>敵を撃つと SP が溜まり、満タンでスペシャルが使える</li>
+    </ul>
+    <div class="mbtns"><button id="menuClose">とじる</button><button id="menuQuit">タイトルへ</button></div>
+  </div>
+</div>
+
+<div id="loadErr"></div>
+<script src="src/boot.js"></script>
+</body>
+</html>
