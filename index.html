@@ -85,7 +85,7 @@
   /* ---------- スマホ用タッチ操作 ---------- */
   #touchUI { display: none; }
   body.touch #hud.show ~ #touchUI { display: block; }
-  #touchLeft { position: fixed; inset: 0; }
+  #touchLeft { position: fixed; inset: 0; touch-action: none; }
   #stick { position: fixed; width: 130px; height: 130px; margin: -65px 0 0 -65px; opacity: 0; pointer-events: none; transition: opacity .1s; }
   #stick.show { opacity: 1; }
   #stick::before, #stick::after { content: ''; position: absolute; background: rgba(255,255,255,.28); border: 2px solid rgba(255,255,255,.5); border-radius: 10px; }

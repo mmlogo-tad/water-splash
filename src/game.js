@@ -135,8 +135,8 @@ addEventListener('blur', () => { firing = false; rightBomb = false; for (const k
 // ---------- スマホ：画面のどこでもタッチした所を中心に十字操作。短いタップで潜る⇔浮かぶを切り替え。
 // 浮いている間は前方に敵・木がいれば自動で撃つ。ボムとスペシャル（SP 満タン時だけ出る）はボタン ----------
 const touchMode = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
-const touch = { id: null, cx: 0, cy: 0, x: 0, y: 0, t0: 0, moved: 0, diveOn: false, bomb: false };
-const TAP_MS = 260, TAP_PX = 14; // これより短く・動かさずに離したらタップ（潜る⇔浮かぶ）
+const touch = { id: null, cx: 0, cy: 0, x: 0, y: 0, diveOn: false, bomb: false };
+const TAP_MS = 400, TAP_PX = 30; // これより短く・動かさずに離したらタップ（潜る⇔浮かぶ）
 const STICK_R = 55;
 if (touchMode) {
   document.body.classList.add('touch');
@@ -149,22 +149,30 @@ if (touchMode) {
     const d = Math.hypot(touch.x, touch.y), k = d > STICK_R ? STICK_R / d : 1;
     knob.style.transform = `translate(${touch.x * k}px, ${touch.y * k}px)`;
   };
+  // 指ごとに「押した時刻・位置・動いた量」を記録。どの指でも、短く・あまり動かさずに離せばタップとして
+  // 潜る⇔浮かぶを切り替える（移動中に別の指でタップしても切り替わる）。最初の指が十字操作になる
+  const fingers = new Map();
   left.addEventListener('pointerdown', e => {
-    if (touch.id !== null) return;
-    touch.id = e.pointerId; touch.cx = e.clientX; touch.cy = e.clientY; touch.x = touch.y = 0; touch.t0 = performance.now(); touch.moved = 0;
+    fingers.set(e.pointerId, { t0: performance.now(), x0: e.clientX, y0: e.clientY, moved: 0 });
     try { left.setPointerCapture(e.pointerId); } catch {}
+    if (touch.id !== null) return;
+    touch.id = e.pointerId; touch.cx = e.clientX; touch.cy = e.clientY; touch.x = touch.y = 0;
     stick.style.left = e.clientX + 'px'; stick.style.top = e.clientY + 'px'; stick.classList.add('show'); moveKnob();
   });
   left.addEventListener('pointermove', e => {
-    if (e.pointerId !== touch.id) return; touch.x = e.clientX - touch.cx; touch.y = e.clientY - touch.cy;
-    touch.moved = Math.max(touch.moved, Math.hypot(touch.x, touch.y)); moveKnob();
+    const f = fingers.get(e.pointerId); if (f) f.moved = Math.max(f.moved, Math.hypot(e.clientX - f.x0, e.clientY - f.y0));
+    if (e.pointerId !== touch.id) return; touch.x = e.clientX - touch.cx; touch.y = e.clientY - touch.cy; moveKnob();
   });
-  const endStick = e => {
+  const endFinger = e => {
+    const f = fingers.get(e.pointerId);
+    if (f) {
+      fingers.delete(e.pointerId);
+      if (performance.now() - f.t0 < TAP_MS && f.moved < TAP_PX && state.mode === 'play' && !menuOpen) touch.diveOn = !touch.diveOn;
+    }
     if (e.pointerId !== touch.id) return;
-    if (e.type === 'pointerup' && performance.now() - touch.t0 < TAP_MS && touch.moved < TAP_PX && state.mode === 'play') touch.diveOn = !touch.diveOn;
     touch.id = null; touch.x = touch.y = 0; stick.classList.remove('show');
   };
-  left.addEventListener('pointerup', endStick); left.addEventListener('pointercancel', endStick);
+  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) left.addEventListener(t, endFinger);
   const bb = $('btnBomb');
   bb.addEventListener('pointerdown', e => { e.preventDefault(); try { bb.setPointerCapture(e.pointerId); } catch {} touch.bomb = true; bb.classList.add('on'); });
   const up = () => { touch.bomb = false; bb.classList.remove('on'); };
