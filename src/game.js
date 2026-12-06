@@ -64,6 +64,7 @@ scene.add(new THREE.HemisphereLight(0xe8f8ff, 0x2a6f8f, 1.2));
 const sun = new THREE.DirectionalLight(0xffffff, 1.7);
 sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
 Object.assign(sun.shadow.camera, { left: -28, right: 28, top: 34, bottom: -34, near: 1, far: 90 });
+sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
 scene.add(sun, sun.target);
 
 // 海面
@@ -86,7 +87,8 @@ seabed.rotation.x = -Math.PI / 2; seabed.position.y = -3.4; scene.add(seabed);
 const banks = new THREE.Group(); scene.add(banks);
 for (const s of [-1, 1]) {
   const grass = new THREE.Mesh(new THREE.BoxGeometry(22, 1.4, 140), new THREE.MeshStandardMaterial({ color: 0x6cc24a }));
-  grass.position.set(s * 22.6, -0.1, 0); grass.receiveShadow = true; banks.add(grass);
+  // 砂浜（x 9.6〜12.6）と重ならないよう草地は 12.6 から外側に置く（同じ高さで重なるとチラつく）
+  grass.position.set(s * 23.6, -0.12, 0); grass.receiveShadow = true; banks.add(grass);
   const sand = new THREE.Mesh(new THREE.BoxGeometry(3, 1.4, 140), new THREE.MeshStandardMaterial({ color: 0xf2dc9b }));
   sand.position.set(s * 11.1, -0.1, 0); sand.receiveShadow = true; banks.add(sand);
 }
@@ -900,7 +902,9 @@ function updateCamera(dt) {
   camera.position.set(cx + rand(-s, s), 16.5 * k + rand(-s, s), state.camZ + 12 * k);
   camera.lookAt(cx * 0.6, 0, state.camZ - 7);
   banks.position.z = state.camZ - 35; seabed.position.z = state.camZ - 35;
-  sun.position.set(cx + 10, 28, state.camZ + 8); sun.target.position.set(0, 0, state.camZ - 10);
+  // 影のチラつき防止：光源の位置を影マップの 1 ピクセル単位にそろえて動かす
+  const tx = 56 / 2048, sz = Math.round((state.camZ - 10) / tx) * tx;
+  sun.position.set(10, 28, sz + 18); sun.target.position.set(0, 0, sz);
 }
 
 let last = performance.now();
