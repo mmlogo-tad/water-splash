@@ -170,7 +170,7 @@ const dz = v => Math.abs(v) < 0.2 ? 0 : v;
 // つないでいる間はボタン・スティックもここから読み、標準配置の並びに直して pollPad に渡す。
 const HID_FILTER = [{ vendorId: 0x057e, productId: 0x2009 }];
 const GYRO_DPS = 0.061; // 生値 1 あたりの角速度（度/秒）
-const hidPad = { dev: null, gp: null, yaw: 0, bias: 0, biasN: 0, cnt: 0 };
+const hidPad = { dev: null, gp: null, yaw: 0, bias: 0, biasN: 0, cnt: 0, lastRep: 0, initing: false, last: null };
 // ジャイロ感度：×1.0 で 25° 向けると照準が端（±75°）まで行く。メニューのスライダーで ×0.5〜×3 に変えられ、端末に保存する
 const GYRO_FULL = 25;
 let gyroSens = clamp(parseFloat(localStorage.getItem('ws.gyroSens')) || 1, 0.5, 3);
@@ -183,18 +183,40 @@ async function hidSub(id, args) {
   await wait(60);
 }
 async function hidOpen(dev) {
-  if (hidPad.dev === dev) return;
-  try { if (!dev.opened) await dev.open(); } catch (e) { window.__showErr && __showErr('コントローラーを開けません（Steam など他のアプリが使っていたら閉じてください）: ' + e.message); return; }
-  hidPad.dev = dev; hidPad.yaw = 0; hidPad.biasN = 0;
-  dev.addEventListener('inputreport', hidReport);
+  if (hidPad.dev === dev && dev.opened) { hidInit(); return; } // 接続済みならセンサーの設定だけやり直す
+  try { if (!dev.opened) await dev.open(); }
+  catch (e) { window.__showErr && __showErr('コントローラーを開けません（前のタブや Steam などがつかんでいたら閉じてください）: ' + e.message); return; }
+  hidPad.dev = dev; hidPad.last = dev; hidPad.yaw = 0; hidPad.biasN = 0; hidPad.lastRep = performance.now();
+  dev.removeEventListener('inputreport', hidReport); dev.addEventListener('inputreport', hidReport);
+  await hidInit();
+}
+async function hidInit() {
+  const dev = hidPad.dev; if (!dev || hidPad.initing) return;
+  hidPad.initing = true;
   // USB 接続のときの初期化（Bluetooth では失敗するが無視してよい）
   for (const c of [0x02, 0x03, 0x02, 0x04]) { try { await dev.sendReport(0x80, new Uint8Array([c])); } catch {} await wait(40); }
   await hidSub(0x03, [0x30]); // 標準フル入力モード（60Hz）
   await hidSub(0x40, [0x01]); // ジャイロ・加速度センサー ON
-  document.body.classList.add('gyro');
+  hidPad.initing = false;
 }
+async function hidClose() {
+  const dev = hidPad.dev; hidPad.dev = hidPad.gp = null; document.body.classList.remove('gyro');
+  if (dev) { dev.removeEventListener('inputreport', hidReport); try { await dev.close(); } catch {} }
+}
+// 見ていないタブ・閉じるタブはコントローラーを手放す。戻ってきたらつなぎ直す（タブを開き直しても取り合いにならない）
+addEventListener('pagehide', () => { hidClose(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) hidClose();
+  else if (hidPad.last) hidOpen(hidPad.last);
+});
+// 1 秒以上データが届かなければ、センサーの設定を送り直す
+setInterval(() => {
+  if (!hidPad.dev || document.hidden) return;
+  if (performance.now() - hidPad.lastRep > 1000) { document.body.classList.remove('gyro'); hidInit(); }
+}, 1000);
 function hidReport(e) {
   if (e.reportId !== 0x30) return;
+  hidPad.lastRep = performance.now(); document.body.classList.add('gyro'); // データが届いている間だけ ✓ を出す
   const d = e.data, u = i => d.getUint8(i);
   // ボタン（Switch の配置 → 標準配置：下=B 右=A 左=Y 上=X）
   const b0 = u(2), b1 = u(3), b2 = u(4), btn = new Array(17).fill(false);
@@ -211,12 +233,15 @@ function hidReport(e) {
   if (hidPad.biasN < 40) { if (Math.abs(gz) < 6) { hidPad.bias += (gz - hidPad.bias) / (++hidPad.biasN); } return; } // つないだ直後に静止時のずれを測る
   let w = gz - hidPad.bias;
   if (Math.abs(w) < 0.6) { hidPad.bias += w * 0.01; w = 0; } // 止まっているときはずれを少しずつ補正
+  if (Math.abs(w) > 20 && !pad.active) { pad.active = true; mouseMoved = 0; } // コントローラーを振ったらコントローラー操作に戻す
   const lim = gyroLimit();
   hidPad.yaw = clamp(hidPad.yaw + w * 0.015, -lim, lim); // 端を越えて回した分は捨てる（戻せばすぐ反応する）
 }
 // 接続できない理由は画面下のエラー表示で知らせる（原因を伝えるための表示なので CLAUDE.md のルールの対象外）
 async function hidConnect() {
   const err = m => window.__showErr && __showErr(m);
+  pad.active = true; mouseMoved = 0;
+  if (hidPad.last && !hidPad.dev) { await hidOpen(hidPad.last); if (hidPad.dev) return; }
   if (!navigator.hid) { err('このブラウザはコントローラーのジャイロに対応していません（PC の Chrome / Edge で開いてください）'); return; }
   let dev;
   try { [dev] = await navigator.hid.requestDevice({ filters: HID_FILTER }); }
@@ -228,8 +253,8 @@ async function hidConnect() {
 }
 if (navigator.hid) {
   document.body.classList.add('hid');
-  navigator.hid.getDevices().then(ds => { const d = ds.find(x => x.vendorId === 0x057e); if (d) hidOpen(d); }).catch(() => {});
-  navigator.hid.addEventListener('connect', e => { if (e.device.vendorId === 0x057e) hidOpen(e.device); });
+  navigator.hid.getDevices().then(ds => { const d = ds.find(x => x.vendorId === 0x057e); if (d) { hidPad.last = d; if (!document.hidden) hidOpen(d); } }).catch(() => {});
+  navigator.hid.addEventListener('connect', e => { if (e.device.vendorId === 0x057e) { hidPad.last = e.device; if (!document.hidden) hidOpen(e.device); } });
   navigator.hid.addEventListener('disconnect', e => { if (e.device === hidPad.dev) { hidPad.dev = hidPad.gp = null; document.body.classList.remove('gyro'); } });
 }
 
@@ -245,7 +270,7 @@ function pollPad() {
   pad.mz = clamp(dz(ax[1] || 0) + (B(13) ? 1 : 0) - (B(12) ? 1 : 0), -1, 1);
   pad.rx = dz(ax[2] || 0); pad.ry = dz(ax[3] || 0);
   pad.fire = B(7) || B(0); pad.dive = B(6) || B(1); pad.bomb = B(5) || B(2);
-  if (now.some(Boolean) || pad.mx || pad.mz || pad.rx || pad.ry) { if (!pad.active) { pad.active = true; initAudio(); } }
+  if (now.some(Boolean) || pad.mx || pad.mz || pad.rx || pad.ry) { mouseMoved = 0; if (!pad.active) { pad.active = true; initAudio(); } }
   const left = hit(14) || (pad.mx < -0.5 && !pad.heldX), right = hit(15) || (pad.mx > 0.5 && !pad.heldX);
   pad.heldX = Math.abs(pad.mx) > 0.5;
   if (hit(9)) { menuOpen ? closeMenu() : openMenu(); return; }
@@ -266,7 +291,14 @@ function pollPad() {
     if (hit(0)) (pad.rsel === 0 ? $('retry') : $('toTitle')).click();
   }
 }
-addEventListener('mousemove', e => { if (Math.abs(e.movementX) + Math.abs(e.movementY) < 4) return; pad.active = false; document.querySelectorAll('.padsel').forEach(el => el.classList.remove('padsel')); });
+// マウスに切り替えるのは、プレイ中にマウスをはっきり動かしたときだけ（メニュー操作や手が当たった程度では切り替えない）
+let mouseMoved = 0;
+addEventListener('mousemove', e => {
+  if (!pad.active || menuOpen || state.mode !== 'play') return;
+  mouseMoved += Math.abs(e.movementX) + Math.abs(e.movementY);
+  if (mouseMoved < 60) return;
+  pad.active = false; mouseMoved = 0; document.querySelectorAll('.padsel').forEach(el => el.classList.remove('padsel'));
+});
 
 // ---------- 傾きセンサーで照準（左右に傾けると弾の向きが変わる） ----------
 let tilt = null, tiltBase = null, aimAngle = 0;
