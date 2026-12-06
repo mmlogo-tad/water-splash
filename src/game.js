@@ -340,6 +340,9 @@ addEventListener('mousemove', e => {
 
 // ---------- 傾きセンサーで照準（左右に傾けると弾の向きが変わる） ----------
 let tilt = null, tiltBase = null, aimAngle = 0;
+// 傾き感度：×1 で ±35° 傾けると照準が端（左右 ±70°）に着く。×2 なら ±17.5° で端まで
+const TILT_FULL = 35;
+let tiltSens = clamp(parseFloat(localStorage.getItem('ws.tiltSens')) || 1, 0.5, 3);
 addEventListener('deviceorientation', e => {
   if (e.gamma == null || e.beta == null) return;
   const ang = (screen.orientation && screen.orientation.angle) ?? window.orientation ?? 0;
@@ -875,7 +878,7 @@ function updatePlayer(dt) {
     if (pad.active && Math.hypot(pad.rx, pad.ry) > 0.35) target = Math.atan2(pad.rx, -pad.ry);
     else if (pad.active && hidPad.dev) target = -hidPad.yaw / gyroLimit() * 1.3; // 右に向けると右を狙う
     else if (pad.active) target = 0;
-    else if (touchOpt.aim === 'tilt' && tilt !== null) { if (tiltBase === null) tiltBase = tilt; target = clamp((tilt - tiltBase) / 35, -1, 1) * 1.22; }
+    else if (touchOpt.aim === 'tilt' && tilt !== null) { if (tiltBase === null) tiltBase = tilt; target = clamp((tilt - tiltBase) / (TILT_FULL / tiltSens), -1, 1) * 1.22; }
     else {
       const t = autoTarget(p);
       if (t) { target = Math.atan2(t.x - p.x, -(t.z - p.z)); dist = Math.hypot(t.x - p.x, t.z - p.z); p.lockOn = t; }
@@ -1187,6 +1190,10 @@ function closeMenu() { menuOpen = false; $('menu').classList.remove('show'); }
 $('menuBtn').addEventListener('click', () => menuOpen ? closeMenu() : openMenu());
 $('menuClose').addEventListener('click', closeMenu);
 $('hidBtn').addEventListener('click', () => hidConnect());
+const tsEl = $('tiltSens'), tsTxt = $('tiltSensTxt');
+const showTiltSens = () => { tsEl.value = tiltSens; tsTxt.textContent = '×' + tiltSens.toFixed(1); };
+tsEl.addEventListener('input', () => { tiltSens = +tsEl.value; localStorage.setItem('ws.tiltSens', tiltSens); showTiltSens(); });
+showTiltSens();
 const sensEl = $('gyroSens'), sensTxt = $('gyroSensTxt');
 const showSens = () => { sensEl.value = gyroSens; sensTxt.textContent = '×' + gyroSens.toFixed(1); };
 sensEl.addEventListener('input', () => { gyroSens = +sensEl.value; hidPad.yaw = clamp(hidPad.yaw, -gyroLimit(), gyroLimit()); localStorage.setItem('ws.gyroSens', gyroSens); showSens(); });
