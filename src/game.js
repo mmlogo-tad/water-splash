@@ -130,31 +130,28 @@ addEventListener('mousemove', e => { mouse.set(e.clientX / innerWidth * 2 - 1, -
 renderer.domElement.addEventListener('mousedown', e => { initAudio(); if (touchMode) return; if (e.button === 0) firing = true; if (e.button === 2) rightBomb = true; });
 addEventListener('mouseup', e => { if (e.button === 0) firing = false; if (e.button === 2) rightBomb = false; });
 addEventListener('contextmenu', e => e.preventDefault());
-addEventListener('blur', () => { firing = false; rightBomb = false; for (const k in keys) keys[k] = false; if (typeof touch !== 'undefined') touch.bomb = touch.dive = touch.fire = false; });
+addEventListener('blur', () => { firing = false; rightBomb = false; for (const k in keys) keys[k] = false; if (typeof touch !== 'undefined') touch.bomb = false; });
 
-// ---------- スマホ：画面のどこでもタッチした所を中心に十字操作。右下に「潜る」「撃つ」「ボム」、SP 満タンで「SP」 ----------
+// ---------- スマホ：画面のどこでもタッチした所を中心に十字操作。「撃つ」⇔「潜る」は切り替え式
+// （浮いている間は撃ち続け、潜っている間は撃たない）。右下に「ボム」、SP 満タンで「SP」 ----------
 const touchMode = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
-// dive / fire＝指が今ボタンに乗っているか、diveOn / fireOn＝切替モードでオンになっているか
-const touch = { id: null, cx: 0, cy: 0, x: 0, y: 0, bomb: false, dive: false, fire: false, diveOn: false, fireOn: false, fireX0: 0, fireDx: 0 };
+const touch = { id: null, cx: 0, cy: 0, x: 0, y: 0, bomb: false, diveOn: false };
 // スマホ操作の設定（メニューでそれぞれ個別に切り替え・端末に保存）
-//   dive：'toggle'＝「潜る」ボタンを押すたびに潜る⇔浮かぶ / 'tap'＝画面に触れるたびに潜る⇔浮かぶ（ボタンなし）
-//   fire：'auto'＝浮いている間、前に敵がいれば自動で撃つ / 'toggle'＝「撃つ」を押すたびに撃つ⇔止める / 'hold'＝押している間
-//   aim ：'tilt'＝スマホの傾き / 'auto'＝近くの敵を自動で狙う（「撃つ」ボタンを押したまま左右スライドで手動）
-const touchOpt = Object.assign({ dive: 'toggle', fire: 'auto', aim: 'tilt' }, (() => { try { return JSON.parse(localStorage.getItem('ws.touchOpt')) || {}; } catch { return {}; } })());
-if (touchOpt.dive !== 'tap') touchOpt.dive = 'toggle'; // 古い設定（押す間など）の読み替え
-if (touchOpt.fire === 'btn') touchOpt.fire = 'hold';
+//   mode：'tap'＝画面に触れるたびに撃つ⇔潜る（ボタンなし） / 'btn'＝画面は移動だけ。切替ボタンで撃つ⇔潜る
+//   aim ：'tilt'＝スマホの傾き / 'auto'＝近くの敵を自動で狙う
+const touchOpt = Object.assign({ mode: 'tap', aim: 'tilt' }, (() => { try { return JSON.parse(localStorage.getItem('ws.touchOpt')) || {}; } catch { return {}; } })());
+if (touchOpt.mode !== 'btn') touchOpt.mode = 'tap';
+delete touchOpt.dive; delete touchOpt.fire; // 古い設定
 function applyTouchOpt() {
-  document.body.classList.toggle('opt-fireBtn', touchOpt.fire !== 'auto');
-  document.body.classList.toggle('opt-diveTap', touchOpt.dive === 'tap');
+  document.body.classList.toggle('opt-btn', touchOpt.mode === 'btn');
   document.body.classList.toggle('opt-aimAuto', touchOpt.aim === 'auto');
   document.querySelectorAll('#touchOpts [data-k]').forEach(b => b.classList.toggle('sel', touchOpt[b.dataset.k] === b.dataset.v));
   localStorage.setItem('ws.touchOpt', JSON.stringify(touchOpt));
-  touch.diveOn = touch.fireOn = false; showLatch();
+  touch.diveOn = false; showLatch();
 }
-// 切替モードでオンのボタンは光らせたままにする
+// 切替ボタン：押すと次になる動きを表示（浮いている＝「潜る」、潜っている＝「撃つ」）
 function showLatch() {
-  $('btnDive').classList.toggle('latched', touchOpt.dive === 'toggle' && touch.diveOn);
-  $('btnFire').classList.toggle('latched', touchOpt.fire === 'toggle' && touch.fireOn);
+  const b = $('btnSwitch'); b.textContent = touch.diveOn ? '撃つ' : '潜る'; b.classList.toggle('diving', touch.diveOn);
 }
 const STICK_R = 55;
 if (touchMode) {
@@ -170,7 +167,7 @@ if (touchMode) {
   };
   left.addEventListener('pointerdown', e => {
     if (touchOpt.aim === 'tilt' && tilt === null) enableTilt(); // iPhone は画面に触れた操作の中でないと傾きの許可を求められない
-    if (touchOpt.dive === 'tap' && state.mode === 'play' && !menuOpen) touch.diveOn = !touch.diveOn; // 触れるたびに潜る⇔浮かぶ
+    if (touchOpt.mode === 'tap' && state.mode === 'play' && !menuOpen) { touch.diveOn = !touch.diveOn; showLatch(); } // 触れるたびに撃つ⇔潜る
     try { left.setPointerCapture(e.pointerId); } catch {}
     if (touch.id !== null) return;
     touch.id = e.pointerId; touch.cx = e.clientX; touch.cy = e.clientY; touch.x = touch.y = 0;
@@ -189,22 +186,11 @@ if (touchMode) {
   const up = () => { touch.bomb = false; bb.classList.remove('on'); };
   bb.addEventListener('pointerup', up); bb.addEventListener('pointercancel', up); bb.addEventListener('lostpointercapture', up);
   $('btnSp').addEventListener('pointerdown', e => { e.preventDefault(); trySpecial(); });
-  for (const [id, key] of [['btnDive', 'dive'], ['btnFire', 'fire']]) {
-    const b = $(id);
-    b.addEventListener('pointerdown', e => {
-      e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch {} touch[key] = true; b.classList.add('on');
-      if (key === 'fire') { touch.fireX0 = e.clientX; touch.fireDx = 0; }
-      if (touchOpt[key] === 'toggle') touch[key + 'On'] = !touch[key + 'On'];
-      if (touch.dive && touch.fire && player && player.sp >= 100) { // 同時押しでスペシャル（切替はどちらも元に戻す）
-        trySpecial();
-        for (const k of ['dive', 'fire']) if (touchOpt[k] === 'toggle') touch[k + 'On'] = !touch[k + 'On'];
-      }
-      showLatch();
-    });
-    if (key === 'fire') b.addEventListener('pointermove', e => { if (touch.fire) touch.fireDx = e.clientX - touch.fireX0; });
-    const bu = () => { touch[key] = false; b.classList.remove('on'); if (key === 'fire') touch.fireDx = 0; };
-    b.addEventListener('pointerup', bu); b.addEventListener('pointercancel', bu); b.addEventListener('lostpointercapture', bu);
-  }
+  const sw = $('btnSwitch');
+  sw.addEventListener('pointerdown', e => {
+    e.preventDefault(); if (state.mode !== 'play') return;
+    touch.diveOn = !touch.diveOn; showLatch(); sw.classList.add('on'); setTimeout(() => sw.classList.remove('on'), 120);
+  });
   document.querySelectorAll('#touchOpts [data-k]').forEach(b => b.addEventListener('click', () => {
     touchOpt[b.dataset.k] = b.dataset.v; applyTouchOpt();
     if (b.dataset.k === 'aim' && b.dataset.v === 'tilt') { enableTilt(); tiltBase = null; checkTilt(); }
@@ -850,12 +836,11 @@ function updatePlayer(dt) {
     if (d > 8) { const m = Math.min(1, (d - 8) / (STICK_R - 8)); mx = touch.x / d * m; mz = touch.y / d * m; len = 1; }
   }
   if (pad.mx || pad.mz) { mx = pad.mx; mz = pad.mz; len = Math.max(1, Math.hypot(mx, mz)); }
-  const tDive = touchMode && touch.diveOn;
-  const tFire = touchMode && (touchOpt.fire === 'toggle' ? touch.fireOn : touchOpt.fire === 'hold' && touch.fire);
+  const tDive = touchMode && !pad.active && touch.diveOn;
   const wantDive = keys.Space || keys.ShiftLeft || tDive || pad.dive;
-  // スマホの自動射撃：浮いている間、前方に敵か木がいれば撃つ
-  const autoFire = touchMode && touchOpt.fire === 'auto' && !pad.active && !tDive && !!autoTarget(p);
-  const fireOn = firing || autoFire || tFire || pad.fire;
+  // スマホ：「撃つ」の状態（浮いている間）はずっと撃つ
+  const autoFire = touchMode && !pad.active && !touch.diveOn;
+  const fireOn = firing || autoFire || pad.fire;
   const bombOn = rightBomb || keys.KeyQ || touch.bomb || pad.bomb;
   p.depth += ((wantDive ? 1 : 0) - p.depth) * Math.min(1, dt * 7);
   const under = p.depth > 0.6;
@@ -885,14 +870,12 @@ function updatePlayer(dt) {
     // 照準の決め方（優先順）
     // 0. コントローラー：右スティック → ジャイロ（Pro コン）→ 正面。コントローラーでは自動照準しない
     // 1. 傾きセンサー（設定が「傾き」のとき）：基準（開始時・リセット時の傾き）から ±35° で左右 ±70° まで向ける
-    // 2. 「撃つ」ボタンを押したまま左右スライド：80px で ±70°
     // 3. 自動：前方のいちばん近い敵（いなければ木）に向ける。何もいなければ正面
     let target = 0, dist = 10; p.lockOn = null;
     if (pad.active && Math.hypot(pad.rx, pad.ry) > 0.35) target = Math.atan2(pad.rx, -pad.ry);
     else if (pad.active && hidPad.dev) target = -hidPad.yaw / gyroLimit() * 1.3; // 右に向けると右を狙う
     else if (pad.active) target = 0;
     else if (touchOpt.aim === 'tilt' && tilt !== null) { if (tiltBase === null) tiltBase = tilt; target = clamp((tilt - tiltBase) / 35, -1, 1) * 1.22; }
-    else if (touchOpt.fire !== 'auto' && Math.abs(touch.fireDx) > 12) target = clamp(touch.fireDx / 80, -1, 1) * 1.22; // 「撃つ」を押したまま左右スライド
     else {
       const t = autoTarget(p);
       if (t) { target = Math.atan2(t.x - p.x, -(t.z - p.z)); dist = Math.hypot(t.x - p.x, t.z - p.z); p.lockOn = t; }
@@ -1067,7 +1050,7 @@ function clearWorld() {
 
 function startGame(type) {
   if (touchMode) { enableTilt(); checkTilt(); }
-  tiltBase = null; aimAngle = 0; hidPad.yaw = 0; touch.diveOn = touch.fireOn = false; if (touchMode) showLatch();
+  tiltBase = null; aimAngle = 0; hidPad.yaw = 0; touch.diveOn = false; if (touchMode) showLatch();
   initAudio(); clearWorld();
   showcase.forEach(o => scene.remove(o)); showcase.length = 0;
   player = createPlayer(type); $('wMainName').textContent = WEAPONS[CHARS[type].weapon].name;
@@ -1198,7 +1181,7 @@ let menuOpen = false;
 function openMenu() {
   menuOpen = true; $('menu').classList.add('show');
   firing = false; rightBomb = false; for (const k in keys) keys[k] = false;
-  touch.bomb = touch.dive = touch.fire = false; touch.fireDx = 0; touch.id = null; $('stick').classList.remove('show');
+  touch.bomb = false; touch.id = null; $('stick').classList.remove('show');
 }
 function closeMenu() { menuOpen = false; $('menu').classList.remove('show'); }
 $('menuBtn').addEventListener('click', () => menuOpen ? closeMenu() : openMenu());
