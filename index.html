@@ -122,6 +122,9 @@
   .mbtns { display: flex; gap: 10px; margin-top: 16px; }
   .mbtns button { flex: 1; min-height: 44px; font: inherit; font-weight: 800; font-size: 16px; border: 0; border-radius: 12px; cursor: pointer; background: #e8f4fb; color: #0b3b5c; }
   .mbtns #menuClose { background: #2fa8ff; color: #fff; }
+  .hidrow { display: none; } body.hid:not(.touch) .hidrow { display: flex; }
+  body.gyro #hidBtn { background: #3ccf7a; color: #fff; }
+  body.gyro #hidBtn::after { content: ' ✓'; }
   body:not(.playing) #menuQuit { display: none; }
   #btnAim.on { background: #8ff0ff; }
   #result { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; flex-direction: column; background: rgba(0,30,60,.6); color: #fff; }
@@ -195,7 +198,7 @@
     <table class="ctl-pc">
       <tr><th colspan="2">ゲームコントローラー</th></tr>
       <tr><th>移動</th><td>左スティック ／ 十字キー</td></tr>
-      <tr><th>照準</th><td>右スティック（さわらないときは近くの敵を自動で狙う）</td></tr>
+      <tr><th>照準</th><td>右スティック ／ Switch Pro コンはジャイロ（下の「ジャイロ（Proコン）」でつなぐ。右スティック押し込みで正面に戻す）</td></tr>
       <tr><th>撃つ</th><td>RT ／ A</td></tr>
       <tr><th>潜る</th><td>LT ／ B</td></tr>
       <tr><th>ボム</th><td>RB ／ X</td></tr>
@@ -227,6 +230,7 @@
     <ul>
       <li>STAGE 1 は赤いサカナだけ。STAGE 2 から森の木が弾を撃つ。STAGE 3 でボムを投げるイカ、STAGE 4 で森からもボム、STAGE 5 でフグが出てくる。最後にボス</li>
     </ul>
+    <div class="mbtns hidrow"><button id="hidBtn">ジャイロ（Proコン）</button></div>
     <div class="mbtns"><button id="menuClose">とじる</button><button id="menuQuit">タイトルへ</button></div>
   </div>
 </div>

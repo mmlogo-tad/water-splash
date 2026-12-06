@@ -165,8 +165,62 @@ if (touchMode) {
 // 左スティック/十字キー：移動　右スティック：照準（離すと自動照準）　RT/A：撃つ　LT/B：潜る　RB/X：ボム　Y/LB：スペシャル　START：メニュー
 const pad = { active: false, mx: 0, mz: 0, rx: 0, ry: 0, fire: false, dive: false, bomb: false, prev: [], sel: 0, rsel: 0 };
 const dz = v => Math.abs(v) < 0.2 ? 0 : v;
+// ---------- Switch Pro コントローラーのジャイロ（WebHID・Chrome / Edge） ----------
+// 通常の Gamepad API ではジャイロが読めないので、HID で直接つないで入力レポート 0x30 を読む。
+// つないでいる間はボタン・スティックもここから読み、標準配置の並びに直して pollPad に渡す。
+const HID_FILTER = [{ vendorId: 0x057e, productId: 0x2009 }];
+const GYRO_DPS = 0.061; // 生値 1 あたりの角速度（度/秒）
+const hidPad = { dev: null, gp: null, yaw: 0, bias: 0, biasN: 0, cnt: 0 };
+const wait = ms => new Promise(r => setTimeout(r, ms));
+async function hidSub(id, args) {
+  const d = new Uint8Array(48);
+  d[0] = hidPad.cnt++ & 0xf; d.set([0x00, 0x01, 0x40, 0x40, 0x00, 0x01, 0x40, 0x40], 1); d[9] = id; d.set(args, 10);
+  try { await hidPad.dev.sendReport(0x01, d); } catch {}
+  await wait(60);
+}
+async function hidOpen(dev) {
+  if (hidPad.dev === dev) return;
+  try { if (!dev.opened) await dev.open(); } catch (e) { window.__showErr && __showErr('コントローラーを開けません: ' + e.message); return; }
+  hidPad.dev = dev; hidPad.yaw = 0; hidPad.biasN = 0;
+  dev.addEventListener('inputreport', hidReport);
+  // USB 接続のときの初期化（Bluetooth では失敗するが無視してよい）
+  for (const c of [0x02, 0x03, 0x02, 0x04]) { try { await dev.sendReport(0x80, new Uint8Array([c])); } catch {} await wait(40); }
+  await hidSub(0x03, [0x30]); // 標準フル入力モード（60Hz）
+  await hidSub(0x40, [0x01]); // ジャイロ・加速度センサー ON
+  document.body.classList.add('gyro');
+}
+function hidReport(e) {
+  if (e.reportId !== 0x30) return;
+  const d = e.data, u = i => d.getUint8(i);
+  // ボタン（Switch の配置 → 標準配置：下=B 右=A 左=Y 上=X）
+  const b0 = u(2), b1 = u(3), b2 = u(4), btn = new Array(17).fill(false);
+  btn[0] = !!(b0 & 0x04); btn[1] = !!(b0 & 0x08); btn[2] = !!(b0 & 0x01); btn[3] = !!(b0 & 0x02);
+  btn[4] = !!(b2 & 0x40); btn[5] = !!(b0 & 0x40); btn[6] = !!(b2 & 0x80); btn[7] = !!(b0 & 0x80);
+  btn[8] = !!(b1 & 0x01); btn[9] = !!(b1 & 0x02); btn[10] = !!(b1 & 0x08); btn[11] = !!(b1 & 0x04);
+  btn[12] = !!(b2 & 0x02); btn[13] = !!(b2 & 0x01); btn[14] = !!(b2 & 0x08); btn[15] = !!(b2 & 0x04); btn[16] = !!(b1 & 0x10);
+  const stick = o => { const x = u(o) | ((u(o + 1) & 0xf) << 8), y = (u(o + 1) >> 4) | (u(o + 2) << 4); return [clamp((x - 2048) / 1500, -1, 1), clamp(-(y - 2048) / 1500, -1, 1)]; };
+  const [lx, ly] = stick(5), [rx, ry] = stick(8);
+  hidPad.gp = { connected: true, axes: [lx, ly, rx, ry], buttons: btn.map(v => ({ pressed: v, value: v ? 1 : 0 })) };
+  // ジャイロ：1 レポートに 5ms ごとのサンプルが 3 つ。上下軸まわり（Z）の回転＝左右に向きを変える
+  let gz = 0; for (let i = 0; i < 3; i++) gz += d.getInt16(12 + i * 12 + 10, true) * GYRO_DPS;
+  gz /= 3;
+  if (hidPad.biasN < 40) { if (Math.abs(gz) < 6) { hidPad.bias += (gz - hidPad.bias) / (++hidPad.biasN); } return; } // つないだ直後に静止時のずれを測る
+  let w = gz - hidPad.bias;
+  if (Math.abs(w) < 1.2) { hidPad.bias += w * 0.01; w = 0; } // 止まっているときはずれを少しずつ補正
+  hidPad.yaw = clamp(hidPad.yaw + w * 0.015, -50, 50); // 度。±50° で照準は端まで
+}
+async function hidConnect() {
+  try { const [dev] = await navigator.hid.requestDevice({ filters: HID_FILTER }); if (dev) await hidOpen(dev); } catch {}
+}
+if (navigator.hid) {
+  document.body.classList.add('hid');
+  navigator.hid.getDevices().then(ds => { const d = ds.find(x => x.vendorId === 0x057e); if (d) hidOpen(d); }).catch(() => {});
+  navigator.hid.addEventListener('connect', e => { if (e.device.vendorId === 0x057e) hidOpen(e.device); });
+  navigator.hid.addEventListener('disconnect', e => { if (e.device === hidPad.dev) { hidPad.dev = hidPad.gp = null; document.body.classList.remove('gyro'); } });
+}
+
 function pollPad() {
-  const gp = navigator.getGamepads ? [...navigator.getGamepads()].find(g => g && g.connected) : null;
+  const gp = hidPad.gp || (navigator.getGamepads ? [...navigator.getGamepads()].find(g => g && g.connected) : null);
   if (!gp) { pad.fire = pad.dive = pad.bomb = false; pad.mx = pad.mz = pad.rx = pad.ry = 0; return; }
   const B = i => !!(gp.buttons[i] && (gp.buttons[i].pressed || gp.buttons[i].value > 0.4));
   const now = gp.buttons.map((_, i) => B(i));
@@ -191,6 +245,7 @@ function pollPad() {
     if (hit(0) || hit(7) || hit(9)) startGame(ks[pad.sel]);
   } else if (state.mode === 'play') {
     if (hit(3) || hit(4)) trySpecial();
+    if (hit(11)) hidPad.yaw = 0; // 右スティック押し込みで照準を正面に戻す
   } else if (state.mode === 'result' && $('result').classList.contains('show')) {
     if (left || right) pad.rsel = 1 - pad.rsel;
     $('retry').classList.toggle('padsel', pad.rsel === 0); $('toTitle').classList.toggle('padsel', pad.rsel === 1);
@@ -691,12 +746,14 @@ function updatePlayer(dt) {
   // 照準
   if (touchMode || pad.active) {
     // 照準の決め方（優先順）
-    // 0. コントローラーの右スティック
+    // 0. コントローラー：右スティック → ジャイロ（Pro コン）→ 正面。コントローラーでは自動照準しない
     // 1. 傾きセンサー：基準（開始時・リセット時の傾き）から ±35° で左右 ±70° まで向ける
     // 2. 「撃つ」を押したまま左右スライド：80px で ±70°
     // 3. 自動：前方のいちばん近い敵（いなければ木）に向ける。何もいなければ正面
     let target = 0, dist = 10; p.lockOn = null;
     if (pad.active && Math.hypot(pad.rx, pad.ry) > 0.35) target = Math.atan2(pad.rx, -pad.ry);
+    else if (pad.active && hidPad.dev) target = -hidPad.yaw / 50 * 1.3; // 右に向けると右を狙う
+    else if (pad.active) target = 0;
     else if (tilt !== null) { if (tiltBase === null) tiltBase = tilt; target = clamp((tilt - tiltBase) / 35, -1, 1) * 1.22; }
     else if (Math.abs(touch.fireDx) > 12) target = clamp(touch.fireDx / 80, -1, 1) * 1.22;
     else {
@@ -831,7 +888,7 @@ function clearWorld() {
 
 function startGame(type) {
   if (touchMode) enableTilt();
-  tiltBase = null; aimAngle = 0;
+  tiltBase = null; aimAngle = 0; hidPad.yaw = 0;
   initAudio(); clearWorld();
   showcase.forEach(o => scene.remove(o)); showcase.length = 0;
   player = createPlayer(type); $('wMainName').textContent = WEAPONS[CHARS[type].weapon].name;
@@ -967,12 +1024,13 @@ function openMenu() {
 function closeMenu() { menuOpen = false; $('menu').classList.remove('show'); }
 $('menuBtn').addEventListener('click', () => menuOpen ? closeMenu() : openMenu());
 $('menuClose').addEventListener('click', closeMenu);
+$('hidBtn').addEventListener('click', () => { if (navigator.hid) hidConnect(); });
 $('menuQuit').addEventListener('click', () => { closeMenu(); toTitle(); });
 $('menu').addEventListener('click', e => { if (e.target === $('menu')) closeMenu(); });
 
 // デバッグ用（ブラウザのコンソールから状態確認）
 window.__ws = { state, world, get player() { return player; }, CFG, keys, scene, camera, renderer, makeCreature, makeOak, makePalm,
-  pad, pollPad, setFiring(v) { firing = v; }, setAim(p) { debugAim = p; }, trySpecial, setBomb(v) { rightBomb = v; }, step(sec) { for (let i = 0; i < sec * 60; i++) frame(1 / 60); } };
+  pad, pollPad, hidPad, hidReport, setFiring(v) { firing = v; }, setAim(p) { debugAim = p; }, trySpecial, setBomb(v) { rightBomb = v; }, step(sec) { for (let i = 0; i < sec * 60; i++) frame(1 / 60); } };
 
 buildShowcase();
 requestAnimationFrame(loop);
