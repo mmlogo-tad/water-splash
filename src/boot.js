@@ -41,8 +41,10 @@
     document.body.appendChild(s);
   }
   load(THREE_URLS, 0, function () {
-    load(['src/models.js'], 0, function () {
-      load(['src/game.js'], 0, function () {}, function () { showErr('game.js を読み込めません'); });
+    // 古いファイルがキャッシュに残って、新しい index.html と食い違わないように毎回取り直す
+    var v = '?v=' + Date.now();
+    load(['src/models.js' + v], 0, function () {
+      load(['src/game.js' + v], 0, function () {}, function () { showErr('game.js を読み込めません'); });
     }, function () { showErr('models.js を読み込めません'); });
   }, function () { showErr('Three.js を読み込めません'); });
 

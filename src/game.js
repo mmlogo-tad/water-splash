@@ -180,7 +180,7 @@ async function hidSub(id, args) {
 }
 async function hidOpen(dev) {
   if (hidPad.dev === dev) return;
-  try { if (!dev.opened) await dev.open(); } catch (e) { window.__showErr && __showErr('コントローラーを開けません: ' + e.message); return; }
+  try { if (!dev.opened) await dev.open(); } catch (e) { window.__showErr && __showErr('コントローラーを開けません（Steam など他のアプリが使っていたら閉じてください）: ' + e.message); return; }
   hidPad.dev = dev; hidPad.yaw = 0; hidPad.biasN = 0;
   dev.addEventListener('inputreport', hidReport);
   // USB 接続のときの初期化（Bluetooth では失敗するが無視してよい）
@@ -209,8 +209,17 @@ function hidReport(e) {
   if (Math.abs(w) < 1.2) { hidPad.bias += w * 0.01; w = 0; } // 止まっているときはずれを少しずつ補正
   hidPad.yaw = clamp(hidPad.yaw + w * 0.015, -50, 50); // 度。±50° で照準は端まで
 }
+// 接続できない理由は画面下のエラー表示で知らせる（原因を伝えるための表示なので CLAUDE.md のルールの対象外）
 async function hidConnect() {
-  try { const [dev] = await navigator.hid.requestDevice({ filters: HID_FILTER }); if (dev) await hidOpen(dev); } catch {}
+  const err = m => window.__showErr && __showErr(m);
+  if (!navigator.hid) { err('このブラウザはコントローラーのジャイロに対応していません（PC の Chrome / Edge で開いてください）'); return; }
+  let dev;
+  try { [dev] = await navigator.hid.requestDevice({ filters: HID_FILTER }); }
+  catch (e) {
+    err(window.top !== window ? 'この画面ではコントローラーに接続できません（GitHub Pages 版で開いてください）' : 'コントローラーに接続できません: ' + e.message);
+    return;
+  }
+  if (dev) await hidOpen(dev);
 }
 if (navigator.hid) {
   document.body.classList.add('hid');
