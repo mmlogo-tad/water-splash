@@ -132,22 +132,29 @@ addEventListener('mouseup', e => { if (e.button === 0) firing = false; if (e.but
 addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('blur', () => { firing = false; rightBomb = false; for (const k in keys) keys[k] = false; if (typeof touch !== 'undefined') touch.bomb = touch.dive = touch.fire = false; });
 
-// ---------- スマホ：画面のどこでもタッチした所を中心に十字操作。触れるたびに潜る⇔浮かぶを切り替え。
-// 浮いている間は前方に敵・木がいれば自動で撃つ。ボムとスペシャル（SP 満タン時だけ出る）はボタン ----------
+// ---------- スマホ：画面のどこでもタッチした所を中心に十字操作。右下に「潜る」「撃つ」「ボム」、SP 満タンで「SP」 ----------
 const touchMode = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
-const touch = { id: null, cx: 0, cy: 0, x: 0, y: 0, diveOn: false, bomb: false, dive: false, fire: false, fireX0: 0, fireDx: 0 };
+// dive / fire＝指が今ボタンに乗っているか、diveOn / fireOn＝切替モードでオンになっているか
+const touch = { id: null, cx: 0, cy: 0, x: 0, y: 0, bomb: false, dive: false, fire: false, diveOn: false, fireOn: false, fireX0: 0, fireDx: 0 };
 // スマホ操作の設定（メニューでそれぞれ個別に切り替え・端末に保存）
-//   dive：'tap'＝画面に触れるたびに潜る⇔浮かぶ / 'btn'＝「潜る」ボタンを押している間
-//   fire：'auto'＝浮いている間、前に敵がいれば自動で撃つ / 'btn'＝「撃つ」ボタンを押している間
+//   dive：'toggle'＝「潜る」を押すたびに潜る⇔浮かぶ / 'hold'＝押している間だけ潜る
+//   fire：'auto'＝浮いている間、前に敵がいれば自動で撃つ / 'toggle'＝「撃つ」を押すたびに撃つ⇔止める / 'hold'＝押している間
 //   aim ：'tilt'＝スマホの傾き / 'auto'＝近くの敵を自動で狙う（「撃つ」ボタンを押したまま左右スライドで手動）
-const touchOpt = Object.assign({ dive: 'tap', fire: 'auto', aim: 'tilt' }, (() => { try { return JSON.parse(localStorage.getItem('ws.touchOpt')) || {}; } catch { return {}; } })());
+const touchOpt = Object.assign({ dive: 'toggle', fire: 'auto', aim: 'tilt' }, (() => { try { return JSON.parse(localStorage.getItem('ws.touchOpt')) || {}; } catch { return {}; } })());
+if (touchOpt.dive === 'tap') touchOpt.dive = 'toggle'; // 古い設定の読み替え
+if (touchOpt.dive === 'btn') touchOpt.dive = 'hold';
+if (touchOpt.fire === 'btn') touchOpt.fire = 'hold';
 function applyTouchOpt() {
-  document.body.classList.toggle('opt-diveBtn', touchOpt.dive === 'btn');
-  document.body.classList.toggle('opt-fireBtn', touchOpt.fire === 'btn');
+  document.body.classList.toggle('opt-fireBtn', touchOpt.fire !== 'auto');
   document.body.classList.toggle('opt-aimAuto', touchOpt.aim === 'auto');
   document.querySelectorAll('#touchOpts [data-k]').forEach(b => b.classList.toggle('sel', touchOpt[b.dataset.k] === b.dataset.v));
   localStorage.setItem('ws.touchOpt', JSON.stringify(touchOpt));
-  touch.diveOn = false;
+  touch.diveOn = touch.fireOn = false; showLatch();
+}
+// 切替モードでオンのボタンは光らせたままにする
+function showLatch() {
+  $('btnDive').classList.toggle('latched', touchOpt.dive === 'toggle' && touch.diveOn);
+  $('btnFire').classList.toggle('latched', touchOpt.fire === 'toggle' && touch.fireOn);
 }
 const STICK_R = 55;
 if (touchMode) {
@@ -161,9 +168,8 @@ if (touchMode) {
     const d = Math.hypot(touch.x, touch.y), k = d > STICK_R ? STICK_R / d : 1;
     knob.style.transform = `translate(${touch.x * k}px, ${touch.y * k}px)`;
   };
-  // 画面に指が触れるたびに潜る⇔浮かぶを切り替える（どの指でも・時間や動きに関係なく）。最初の指はそのまま十字操作になる
   left.addEventListener('pointerdown', e => {
-    if (touchOpt.dive === 'tap' && state.mode === 'play' && !menuOpen) touch.diveOn = !touch.diveOn;
+    if (touchOpt.aim === 'tilt' && tilt === null) enableTilt(); // iPhone は画面に触れた操作の中でないと傾きの許可を求められない
     try { left.setPointerCapture(e.pointerId); } catch {}
     if (touch.id !== null) return;
     touch.id = e.pointerId; touch.cx = e.clientX; touch.cy = e.clientY; touch.x = touch.y = 0;
@@ -187,13 +193,21 @@ if (touchMode) {
     b.addEventListener('pointerdown', e => {
       e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch {} touch[key] = true; b.classList.add('on');
       if (key === 'fire') { touch.fireX0 = e.clientX; touch.fireDx = 0; }
-      if (touch.dive && touch.fire && player && player.sp >= 100) trySpecial(); // 同時押しでスペシャル
+      if (touchOpt[key] === 'toggle') touch[key + 'On'] = !touch[key + 'On'];
+      if (touch.dive && touch.fire && player && player.sp >= 100) { // 同時押しでスペシャル（切替はどちらも元に戻す）
+        trySpecial();
+        for (const k of ['dive', 'fire']) if (touchOpt[k] === 'toggle') touch[k + 'On'] = !touch[k + 'On'];
+      }
+      showLatch();
     });
     if (key === 'fire') b.addEventListener('pointermove', e => { if (touch.fire) touch.fireDx = e.clientX - touch.fireX0; });
     const bu = () => { touch[key] = false; b.classList.remove('on'); if (key === 'fire') touch.fireDx = 0; };
     b.addEventListener('pointerup', bu); b.addEventListener('pointercancel', bu); b.addEventListener('lostpointercapture', bu);
   }
-  document.querySelectorAll('#touchOpts [data-k]').forEach(b => b.addEventListener('click', () => { touchOpt[b.dataset.k] = b.dataset.v; applyTouchOpt(); }));
+  document.querySelectorAll('#touchOpts [data-k]').forEach(b => b.addEventListener('click', () => {
+    touchOpt[b.dataset.k] = b.dataset.v; applyTouchOpt();
+    if (b.dataset.k === 'aim' && b.dataset.v === 'tilt') { enableTilt(); tiltBase = null; checkTilt(); }
+  }));
   applyTouchOpt();
   $('btnAim').addEventListener('pointerdown', e => { e.preventDefault(); tiltBase = null; $('btnAim').classList.add('on'); setTimeout(() => $('btnAim').classList.remove('on'), 300); });
 }
@@ -343,8 +357,18 @@ addEventListener('deviceorientation', e => {
   if (e.gamma == null || e.beta == null) return;
   const ang = (screen.orientation && screen.orientation.angle) ?? window.orientation ?? 0;
   tilt = ang === 90 ? e.beta : (ang === -90 || ang === 270) ? -e.beta : e.gamma;
-  document.body.classList.add('tilt');
+  document.body.classList.add('tilt'); document.body.classList.remove('noTilt');
 });
+// 傾きセンサーが届いているか確かめ、届かなければ理由を表示する（Claude アプリ内の表示などでは使えない）
+let tiltCheckT = 0;
+function checkTilt() {
+  clearTimeout(tiltCheckT);
+  tiltCheckT = setTimeout(() => {
+    const ng = touchMode && touchOpt.aim === 'tilt' && tilt === null;
+    document.body.classList.toggle('noTilt', ng);
+    if (ng) { const el = $('tiltErr'); el.classList.remove('show'); void el.offsetWidth; el.classList.add('show'); }
+  }, 1500);
+}
 function enableTilt() {
   // iOS は許可ダイアログが必要（タップ操作の中で呼ぶ）
   if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
@@ -825,11 +849,12 @@ function updatePlayer(dt) {
     if (d > 8) { const m = Math.min(1, (d - 8) / (STICK_R - 8)); mx = touch.x / d * m; mz = touch.y / d * m; len = 1; }
   }
   if (pad.mx || pad.mz) { mx = pad.mx; mz = pad.mz; len = Math.max(1, Math.hypot(mx, mz)); }
-  const tDive = touchMode && (touchOpt.dive === 'tap' ? touch.diveOn : touch.dive);
+  const tDive = touchMode && (touchOpt.dive === 'toggle' ? touch.diveOn : touch.dive);
+  const tFire = touchMode && (touchOpt.fire === 'toggle' ? touch.fireOn : touchOpt.fire === 'hold' && touch.fire);
   const wantDive = keys.Space || keys.ShiftLeft || tDive || pad.dive;
   // スマホの自動射撃：浮いている間、前方に敵か木がいれば撃つ
   const autoFire = touchMode && touchOpt.fire === 'auto' && !pad.active && !tDive && !!autoTarget(p);
-  const fireOn = firing || autoFire || (touchMode && touchOpt.fire === 'btn' && touch.fire) || pad.fire;
+  const fireOn = firing || autoFire || tFire || pad.fire;
   const bombOn = rightBomb || keys.KeyQ || touch.bomb || pad.bomb;
   p.depth += ((wantDive ? 1 : 0) - p.depth) * Math.min(1, dt * 7);
   const under = p.depth > 0.6;
@@ -866,7 +891,7 @@ function updatePlayer(dt) {
     else if (pad.active && hidPad.dev) target = -hidPad.yaw / gyroLimit() * 1.3; // 右に向けると右を狙う
     else if (pad.active) target = 0;
     else if (touchOpt.aim === 'tilt' && tilt !== null) { if (tiltBase === null) tiltBase = tilt; target = clamp((tilt - tiltBase) / 35, -1, 1) * 1.22; }
-    else if (touchOpt.fire === 'btn' && Math.abs(touch.fireDx) > 12) target = clamp(touch.fireDx / 80, -1, 1) * 1.22; // 「撃つ」を押したまま左右スライド
+    else if (touchOpt.fire !== 'auto' && Math.abs(touch.fireDx) > 12) target = clamp(touch.fireDx / 80, -1, 1) * 1.22; // 「撃つ」を押したまま左右スライド
     else {
       const t = autoTarget(p);
       if (t) { target = Math.atan2(t.x - p.x, -(t.z - p.z)); dist = Math.hypot(t.x - p.x, t.z - p.z); p.lockOn = t; }
@@ -1040,8 +1065,8 @@ function clearWorld() {
 }
 
 function startGame(type) {
-  if (touchMode) enableTilt();
-  tiltBase = null; aimAngle = 0; hidPad.yaw = 0; touch.diveOn = false;
+  if (touchMode) { enableTilt(); checkTilt(); }
+  tiltBase = null; aimAngle = 0; hidPad.yaw = 0; touch.diveOn = touch.fireOn = false; if (touchMode) showLatch();
   initAudio(); clearWorld();
   showcase.forEach(o => scene.remove(o)); showcase.length = 0;
   player = createPlayer(type); $('wMainName').textContent = WEAPONS[CHARS[type].weapon].name;
