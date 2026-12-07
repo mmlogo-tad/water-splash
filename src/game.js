@@ -11,7 +11,7 @@ const lerpAngle = (a, b, t) => { let d = ((b - a + Math.PI) % (Math.PI * 2) + Ma
 const UP = new THREE.Vector3(0, 1, 0);
 
 // ================= 設定（バランス調整はここ） =================
-const CFG = { laneHalf: 8.8, scroll: 4.2, stageLen: 170, stageLength: 850, diveY: -1.5, alertGrace: 2.5, alertRise: 16, alertDecay: 22, relMin: -16, relMax: 3 };
+const CFG = { laneHalf: 8.8, scroll: 4.2, stageLen: 170, stageLength: 850, diveY: -1.5, alertGrace: 2.5, alertRise: 16, alertDecay: 22, relMin: -16, relMax: 3, aimRecenter: 2.5 }; // aimRecenter＝潜っている間に傾き・ジャイロの基準を今の向きへ寄せる速さ（1 秒で約 92%）
 
 // speed＝水面での速さ / diveSpeed＝潜っているときの速さ / weapon＝メイン武器（キャラ固定）。ボムは全キャラ共通のサブ攻撃
 const CHARS = {
@@ -876,6 +876,12 @@ function updatePlayer(dt) {
     // 1. 傾きセンサー（設定が「傾き」のとき）：基準（開始時・リセット時の傾き）から ±35° で左右 ±70° まで向ける
     // 3. 自動：前方のいちばん近い敵（いなければ木）に向ける。何もいなければ正面
     let target = 0, dist = 10; p.lockOn = null;
+    // 潜っている間（撃たない間）は、今の持ち方を少しずつ「正面」にする。続けて遊ぶうちに傾き・ジャイロの基準がずれていくのを戻す
+    if (under) {
+      const k = 1 - Math.exp(-dt * CFG.aimRecenter);
+      if (tilt !== null && tiltBase !== null) tiltBase += (tilt - tiltBase) * k;
+      if (hidPad.dev) hidPad.yaw -= hidPad.yaw * k;
+    }
     if (pad.active && Math.hypot(pad.rx, pad.ry) > 0.35) target = Math.atan2(pad.rx, -pad.ry);
     else if (pad.active && hidPad.dev) target = -hidPad.yaw / gyroLimit() * 1.3; // 右に向けると右を狙う
     else if (pad.active) target = 0;
