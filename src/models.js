@@ -20,23 +20,63 @@ function setFlash(g, f) {
 }
 
 function addEyes(g, y, z, spread, r, angry) {
-  const white = mat(0xffffff, { roughness: 0.25 });
-  const black = mat(0x111122, { roughness: 0.2 });
-  const browM = mat(0x2a1a10);
+  const white = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.35, clearcoat: 0.5, clearcoatRoughness: 0.1, emissive: 0x4a4a4a });
+  const black = new THREE.MeshPhysicalMaterial({ color: 0x0a0a16, roughness: 0.15, clearcoat: 1, clearcoatRoughness: 0.03 });
+  const shine = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const browM = mat(0x2a1a10, { roughness: 0.6 });
   for (const s of [-1, 1]) {
-    const w = new THREE.Mesh(G('eyeW' + r, () => new THREE.SphereGeometry(r, 14, 10)), white);
+    const w = new THREE.Mesh(G('eyeW' + r, () => new THREE.SphereGeometry(r, 28, 20)), white);
     w.position.set(s * spread, y, z); g.add(w);
-    const p = new THREE.Mesh(G('eyeP' + r, () => new THREE.SphereGeometry(r * 0.58, 12, 8)), black);
-    p.position.set(s * spread, y + r * 0.05, z - r * 0.55); g.add(p);
-    const h = new THREE.Mesh(G('eyeH' + r, () => new THREE.SphereGeometry(r * 0.2, 8, 6)), white);
-    h.position.set(s * spread + r * 0.2, y + r * 0.3, z - r * 1.05); g.add(h);
+    const p = new THREE.Mesh(G('eyeP' + r, () => new THREE.SphereGeometry(r * 0.6, 24, 16)), black);
+    p.position.set(s * spread, y + r * 0.05, z - r * 0.56); p.scale.z = 0.85; g.add(p);
+    const h = new THREE.Mesh(G('eyeH' + r, () => new THREE.SphereGeometry(r * 0.2, 12, 8)), shine);
+    h.position.set(s * spread + r * 0.22, y + r * 0.3, z - r * 1.0); g.add(h);
     if (angry) {
-      const b = new THREE.Mesh(G('brow' + r, () => new THREE.BoxGeometry(r * 1.9, r * 0.38, r * 0.4)), browM);
+      const b = new THREE.Mesh(G('brow' + r, () => new THREE.CapsuleGeometry(r * 0.2, r * 1.5, 6, 12)), browM);
       b.position.set(s * spread - s * r * 0.1, y + r * 1.05, z - r * 0.5);
-      b.rotation.z = s * 0.5; g.add(b);
+      b.rotation.z = Math.PI / 2 + s * 0.5; g.add(b);
     }
   }
 }
+
+// ---------- なめらかな肌：濡れたツヤ（クリアコート）・やわらかい照り（シーン）・斑点・お腹側が明るい・ふちがほんのり透ける ----------
+// 吸盤：aSuck＝(長さ方向の位置, 裏側の線からの横のずれ, その場所の太さ)。体など吸盤のない所は 0
+const SKIN_GLSL = `
+varying vec3 vObj; varying vec3 vSuck;
+float h31(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float n3(vec3 x) { vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(h31(i), h31(i + vec3(1, 0, 0)), f.x), mix(h31(i + vec3(0, 1, 0)), h31(i + vec3(1, 1, 0)), f.x), f.y),
+             mix(mix(h31(i + vec3(0, 0, 1)), h31(i + vec3(1, 0, 1)), f.x), mix(h31(i + vec3(0, 1, 1)), h31(i + vec3(1, 1, 1)), f.x), f.y), f.z); }
+`;
+function skinMat(color, o = {}) {
+  const c = new THREE.Color(color);
+  const m = new THREE.MeshPhysicalMaterial({ color: c, roughness: 0.45, clearcoat: 0.6, clearcoatRoughness: 0.22,
+    sheen: 0.7, sheenRoughness: 0.45, sheenColor: c.clone().lerp(new THREE.Color(0xffffff), 0.55) });
+  m.defines = { SPOTS: (o.spots ?? 0.3).toFixed(2), BELLY: (o.belly ?? 0.35).toFixed(2), SPOTSCALE: (o.spotScale ?? 6).toFixed(2) };
+  m.onBeforeCompile = sh => {
+    sh.vertexShader = SKIN_GLSL + 'attribute vec3 aSuck;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvObj = position; vSuck = aSuck;');
+    sh.fragmentShader = SKIN_GLSL + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+      float sp = smoothstep(0.6, 0.7, n3(vObj * SPOTSCALE)) + 0.5 * smoothstep(0.66, 0.72, n3(vObj * SPOTSCALE * 2.3 + 5.0));
+      diffuseColor.rgb *= 1.0 - min(sp, 1.0) * SPOTS;
+      diffuseColor.rgb *= 0.95 + 0.08 * n3(vObj * 18.0);
+      vec3 pale = mix(diffuseColor.rgb, vec3(1.0, 0.93, 0.88), BELLY);
+      diffuseColor.rgb = mix(diffuseColor.rgb, pale, smoothstep(0.55, 0.15, vObj.y));
+      float hasS = step(0.001, vSuck.z);
+      if (hasS > 0.5) {
+        float rad = vSuck.z, spc = 0.11;
+        float band = smoothstep(rad * 1.5, rad * 0.7, abs(vSuck.y));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0, 0.86, 0.8), band * 0.85);
+        float d = length(vec2((fract(vSuck.x / spc) - 0.5) * spc, vSuck.y));
+        float rr = min(rad * 0.55, 0.045);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0, 0.93, 0.9), smoothstep(rr, rr * 0.75, d) * band);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.78, 0.52, 0.5), smoothstep(rr * 0.5, rr * 0.3, d) * band);
+      }`).replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      float rim = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 3.0);
+      totalEmissiveRadiance += diffuseColor.rgb * (rim * 0.45 + 0.05);`);
+  };
+  return m;
+}
+const smoothLathe = (pts, n, seg) => new THREE.LatheGeometry(new THREE.SplineCurve(pts.map(([x, y]) => new THREE.Vector2(x, y))).getPoints(n), seg);
 
 function addGun(g, x, y, z, enemy) {
   const m = mat(enemy ? 0x333344 : 0xffd23f, { roughness: 0.35 });
@@ -46,20 +86,70 @@ function addGun(g, x, y, z, enemy) {
   tank.position.set(x, y + 0.12, z + 0.3); g.add(tank);
 }
 
-function makeOctopus(color, angry) {
-  const g = new THREE.Group(); const m = mat(color);
-  const head = new THREE.Mesh(G('octoHead', () => new THREE.SphereGeometry(0.7, 20, 16)), m);
-  head.scale.set(1, 1.1, 1.05); head.position.y = 0.8; g.add(head);
-  const tents = [];
-  for (let i = 0; i < 8; i++) {
-    const a = i / 8 * Math.PI * 2; const piv = new THREE.Group();
-    piv.position.set(Math.cos(a) * 0.4, 0.35, Math.sin(a) * 0.4); piv.rotation.y = -a;
-    const t = new THREE.Mesh(G('octoTent', () => new THREE.CapsuleGeometry(0.13, 0.75, 4, 8)), m);
-    t.rotation.z = -Math.PI / 2; t.position.x = 0.45; piv.add(t); g.add(piv); tents.push(piv);
+// タコ：頭から足の付け根までを 1 つのなめらかな体にし、足は根元が太く先が細いチューブを毎フレーム曲げて動かす
+const OT = { n: 8, seg: 20, ring: 10, len: 1.3 };
+function makeOctoTentacles(m) {
+  const per = (OT.seg + 1) * (OT.ring + 1), vc = OT.n * per;
+  const geo = new THREE.BufferGeometry(), idx = [];
+  for (let i = 0; i < OT.n; i++) for (let j = 0; j < OT.seg; j++) for (let k = 0; k < OT.ring; k++) {
+    const a = i * per + j * (OT.ring + 1) + k, b = a + OT.ring + 1;
+    idx.push(a, a + 1, b, b, a + 1, b + 1);
   }
-  addEyes(g, 1.0, -0.62, 0.26, 0.17, angry);
+  geo.setIndex(idx);
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(vc * 3), 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(vc * 3), 3));
+  geo.setAttribute('aSuck', new THREE.BufferAttribute(new Float32Array(vc * 3), 3));
+  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.3, 0), 2.6);
+  const mesh = new THREE.Mesh(geo, m);
+  const phase = Array.from({ length: OT.n }, () => Math.random() * 6.28);
+  const P = geo.attributes.position.array, N = geo.attributes.normal.array, S = geo.attributes.aSuck.array;
+  const T = new THREE.Vector3(), B = new THREE.Vector3(), Nn = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+  mesh.userData.update = (t, curl = 1) => {
+    let o = 0;
+    for (let i = 0; i < OT.n; i++) {
+      const a = (i + 0.5) / OT.n * Math.PI * 2, dx = Math.cos(a), dz = Math.sin(a), ph = phase[i];
+      p.set(dx * 0.34, 0.34, dz * 0.34);
+      const ds = OT.len / OT.seg;
+      for (let j = 0; j <= OT.seg; j++) {
+        const s = j / OT.seg;
+        const pitch = -0.6 + s * 1.5 * curl + 0.5 * s * Math.sin(t * 4.2 + ph - s * 3.5);
+        const yaw = 0.35 * s * Math.sin(t * 2.6 + ph * 1.7 - s * 2.8);
+        const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+        // 外向き d と横向き side を yaw 回転した水平方向
+        const hx = cy * dx - sy * dz, hz = cy * dz + sy * dx;
+        T.set(cp * hx, sp, cp * hz);
+        B.set(-hz, 0, hx); // 水平で T に垂直
+        Nn.crossVectors(B, T).normalize();
+        const r = 0.16 * Math.pow(1 - s, 0.85) + 0.018;
+        for (let k = 0; k <= OT.ring; k++, o++) {
+          const th = k / OT.ring * Math.PI * 2, c = Math.cos(th), sn = Math.sin(th);
+          const nx = c * Nn.x + sn * B.x, ny = c * Nn.y + sn * B.y, nz = c * Nn.z + sn * B.z;
+          P[o * 3] = p.x + nx * r; P[o * 3 + 1] = p.y + ny * r; P[o * 3 + 2] = p.z + nz * r;
+          N[o * 3] = nx; N[o * 3 + 1] = ny; N[o * 3 + 2] = nz;
+          S[o * 3] = s * OT.len; S[o * 3 + 1] = r * (th - Math.PI); S[o * 3 + 2] = r;
+        }
+        p.addScaledVector(T, ds);
+      }
+    }
+    geo.attributes.position.needsUpdate = true; geo.attributes.normal.needsUpdate = true; geo.attributes.aSuck.needsUpdate = true;
+  };
+  mesh.userData.update(0);
+  return mesh;
+}
+
+function makeOctopus(color, angry) {
+  const g = new THREE.Group(); const m = skinMat(color, { spots: 0.16, spotScale: 7 });
+  const headPiv = new THREE.Group(); headPiv.position.y = 0.4; headPiv.rotation.x = 0.14; g.add(headPiv);
+  const head = new THREE.Mesh(G('octoBody', () => smoothLathe(
+    [[0, 1.66], [0.3, 1.6], [0.53, 1.44], [0.68, 1.2], [0.72, 0.98], [0.66, 0.76], [0.55, 0.58], [0.47, 0.46], [0.47, 0.36], [0.4, 0.27], [0.2, 0.21], [0, 0.2]], 48, 40)), m);
+  head.position.y = -0.4; headPiv.add(head);
+  const tents = makeOctoTentacles(m); g.add(tents);
+  addEyes(headPiv, 0.56, -0.6, 0.27, 0.18, angry);
   addGun(g, 0, 0.45, -0.85, angry);
-  g.userData.anim = (t) => tents.forEach((p, i) => { p.rotation.z = -0.35 + Math.sin(t * 5 + i * 0.8) * 0.28; });
+  g.userData.anim = (t) => {
+    const br = 1 + Math.sin(t * 2.2) * 0.025; head.scale.set(br, 1 / br, br); // 息をするようにふくらむ
+    tents.userData.update(t);
+  };
   return finalize(g);
 }
 
