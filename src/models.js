@@ -176,20 +176,129 @@ function makePalm() {
   return finalize(g);
 }
 
-function makeBush() {
-  const g = new THREE.Group();
-  const m = mat(0x4cbf56, { flatShading: true });
-  for (let i = 0; i < 3; i++) {
-    const b = new THREE.Mesh(G('bush', () => new THREE.IcosahedronGeometry(0.6, 0)), m);
-    b.position.set((i - 1) * 0.6, 0.4 + (i === 1 ? 0.2 : 0), 0); b.scale.setScalar(i === 1 ? 1.1 : 0.85); g.add(b);
+// ---------- 景色の木・草むら・岩（顔のない背景）----------
+// パーツを 1 つのメッシュにまとめ（描く回数を減らしてスマホでも軽く）、頂点色で色ムラと下側の陰を付ける。風で葉が揺れる
+const envTime = { value: 0 }; // game.js が毎フレーム時間を入れる
+const hash3 = (x, y, z) => { const v = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453; return v - Math.floor(v); };
+let seed = 7; const srand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const sr = (a, b) => a + srand() * (b - a);
+
+// でこぼこの球（同じ位置の頂点は同じだけ動かすので割れ目ができない）
+function lumpy(r, detail, amt, k) {
+  const g = new THREE.IcosahedronGeometry(r, detail), P = g.attributes.position;
+  for (let i = 0; i < P.count; i++) {
+    const x = P.getX(i), y = P.getY(i), z = P.getZ(i), f = 1 + amt * (hash3(x * 3.1 + k, y * 3.1, z * 3.1) - 0.5);
+    P.setXYZ(i, x * f, y * f, z * f);
   }
-  return finalize(g);
+  g.computeVertexNormals(); return g;
 }
 
-function makeRock() {
-  const r = new THREE.Mesh(G('rock', () => new THREE.DodecahedronGeometry(0.7, 0)), mat(0x9aa3a8, { flatShading: true }));
-  r.scale.set(1.2, 0.7, 1); const g = new THREE.Group(); g.add(r); return finalize(g);
+// parts: { geo, m: Matrix4, color, sway: 揺れるか, ao: [陰の始まる高さ, 明るくなる高さ], soft: 丸みのある陰の中心, jitter: 色ムラ }
+function mergeParts(parts) {
+  let n = 0;
+  const geos = parts.map(p => { const g = p.geo.index ? p.geo.toNonIndexed() : p.geo.clone(); g.applyMatrix4(p.m); n += g.attributes.position.count; return g; });
+  const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = new Float32Array(n * 3), sw = new Float32Array(n);
+  const v = new THREE.Vector3(), c = new THREE.Color();
+  let o = 0;
+  geos.forEach((g, k) => {
+    const p = parts[k], P = g.attributes.position, N = g.attributes.normal;
+    c.set(p.color);
+    for (let i = 0; i < P.count; i++, o++) {
+      const x = P.getX(i), y = P.getY(i), z = P.getZ(i);
+      pos[o * 3] = x; pos[o * 3 + 1] = y; pos[o * 3 + 2] = z;
+      v.set(N.getX(i), N.getY(i), N.getZ(i));
+      if (p.soft) v.multiplyScalar(0.45).add(new THREE.Vector3(x - p.soft.x, y - p.soft.y, z - p.soft.z).normalize().multiplyScalar(0.55)).normalize();
+      nor[o * 3] = v.x; nor[o * 3 + 1] = v.y; nor[o * 3 + 2] = v.z;
+      const ao = p.ao ? Math.min(1, Math.max(0, (y - p.ao[0]) / (p.ao[1] - p.ao[0]))) : 1;
+      const s = (0.5 + 0.5 * ao) * (1 + (hash3(x, y, z) - 0.5) * (p.jitter ?? 0.3));
+      col[o * 3] = c.r * s; col[o * 3 + 1] = c.g * s; col[o * 3 + 2] = c.b * s;
+      sw[o] = p.sway ? Math.max(0, y - (p.swayFrom || 0)) : 0;
+    }
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.setAttribute('aSway', new THREE.BufferAttribute(sw, 1));
+  g.computeBoundingSphere();
+  return g;
 }
+
+const envMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88 });
+envMat.onBeforeCompile = sh => {
+  sh.uniforms.uTime = envTime;
+  sh.vertexShader = 'uniform float uTime;\nattribute float aSway;\n' + sh.vertexShader.replace('#include <begin_vertex>', `
+    vec3 transformed = vec3(position);
+    vec3 wo = modelMatrix[3].xyz;
+    float ph = uTime * 1.3 + wo.x * 0.31 + wo.z * 0.23;
+    transformed.x += aSway * (0.035 * sin(ph) + 0.012 * sin(ph * 2.7 + position.y));
+    transformed.z += aSway * 0.025 * sin(ph * 0.8 + 1.3);`);
+};
+const M4 = (x, y, z, sx = 1, sy = sx, sz = sx, rx = 0, ry = 0, rz = 0) =>
+  new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sx, sy, sz));
+const GREENS = [0x3d8a36, 0x4c9a3c, 0x33782f, 0x5aa444, 0x447f2e];
+
+function buildBroadleaf(k) {
+  const parts = [], h = sr(2.2, 3.0);
+  parts.push({ geo: new THREE.CylinderGeometry(0.2, 0.34, h, 7), m: M4(0, h / 2, 0), color: 0x6b4a2e, ao: [0, h], jitter: 0.4 });
+  for (let i = 0; i < 2; i++) parts.push({ geo: new THREE.CylinderGeometry(0.07, 0.12, 1.2, 5), m: M4(0, h * 0.75, 0, 1, 1, 1, sr(-0.3, 0.3), i * 2.4 + sr(0, 1), (i ? 1 : -1) * 0.9), color: 0x6b4a2e, ao: [0, h] });
+  const cy = h + 1.0, rx = sr(1.3, 1.7), ry = sr(0.9, 1.2), base = GREENS[Math.floor(srand() * GREENS.length)];
+  const center = new THREE.Vector3(0, cy, 0), n = 8 + Math.floor(srand() * 4);
+  for (let i = 0; i < n; i++) {
+    const a = srand() * Math.PI * 2, rr = Math.sqrt(srand()), y = sr(-1, 1);
+    const r = sr(0.7, 1.15);
+    const c = new THREE.Color(base).offsetHSL(sr(-0.02, 0.02), 0, sr(-0.05, 0.06));
+    parts.push({ geo: lumpy(r, 1, 0.35, k * 10 + i), m: M4(Math.cos(a) * rr * rx, cy + y * ry, Math.sin(a) * rr * rx), color: c, sway: true, swayFrom: h * 0.6, ao: [cy - ry - 0.8, cy + ry + 0.6], soft: center, jitter: 0.35 });
+  }
+  return mergeParts(parts);
+}
+function buildConifer(k) {
+  const parts = [], layers = 4 + Math.floor(srand() * 2), base = srand() < 0.5 ? 0x2e6b36 : 0x285e3a;
+  parts.push({ geo: new THREE.CylinderGeometry(0.13, 0.22, 1.4, 6), m: M4(0, 0.7, 0), color: 0x5a3d26, ao: [0, 1.4] });
+  const top = 1.0 + layers * 0.78 + 1.1;
+  for (let i = 0; i < layers; i++) {
+    const r = 1.55 - i * (1.0 / layers) * 1.1, y = 1.0 + i * 0.78;
+    const g = new THREE.ConeGeometry(r, 1.7, 10, 1);
+    const P = g.attributes.position; // ふちをギザギザに
+    for (let j = 0; j < P.count; j++) if (P.getY(j) < 0) { const f = 0.85 + 0.3 * hash3(P.getX(j) + k, i, P.getZ(j)); P.setX(j, P.getX(j) * f); P.setZ(j, P.getZ(j) * f); P.setY(j, P.getY(j) - 0.15 * hash3(P.getZ(j), k, i)); }
+    g.computeVertexNormals();
+    parts.push({ geo: g, m: M4(0, y + 0.85, 0, 1, 1, 1, 0, sr(0, 3), 0), color: new THREE.Color(base).offsetHSL(0, 0, sr(-0.03, 0.04)), sway: true, swayFrom: 1, ao: [0.6, top], jitter: 0.3 });
+  }
+  return mergeParts(parts);
+}
+function buildBush(k) {
+  const parts = [], base = GREENS[Math.floor(srand() * GREENS.length)], center = new THREE.Vector3(0, 0.3, 0);
+  const n = 3 + Math.floor(srand() * 3);
+  for (let i = 0; i < n; i++) {
+    const r = sr(0.38, 0.62);
+    parts.push({ geo: lumpy(r, 1, 0.35, k * 7 + i), m: M4(sr(-0.6, 0.6), r * 0.7, sr(-0.4, 0.4), 1, 0.85, 1), color: new THREE.Color(base).offsetHSL(0, 0, sr(-0.04, 0.05)), sway: true, ao: [-0.1, 1.0], soft: center });
+  }
+  if (srand() < 0.5) { // 小さな花
+    const fc = [0xffffff, 0xffe066, 0xff9ec7][Math.floor(srand() * 3)];
+    for (let i = 0; i < 6; i++) { const a = srand() * 6.28; parts.push({ geo: new THREE.IcosahedronGeometry(0.07, 0), m: M4(Math.cos(a) * sr(0.3, 0.7), sr(0.55, 0.85), Math.sin(a) * sr(0.2, 0.5)), color: fc, sway: true, jitter: 0.1 }); }
+  }
+  return mergeParts(parts);
+}
+function buildRock(k) {
+  const parts = [], n = 1 + Math.floor(srand() * 2);
+  for (let i = 0; i < n; i++) {
+    const g = lumpy(sr(0.5, 0.8), 1, 0.55, k * 5 + i); g.computeVertexNormals();
+    parts.push({ geo: g, m: M4(i * sr(0.6, 0.9), 0.1, sr(-0.3, 0.3), sr(1, 1.3), sr(0.5, 0.75), 1, 0, sr(0, 3), 0), color: new THREE.Color(0x9aa0a0).offsetHSL(0, 0, sr(-0.06, 0.04)), ao: [-0.3, 0.6], jitter: 0.45 });
+  }
+  return mergeParts(parts);
+}
+const variants = {};
+function envObj(kind, build, count, scaleMin, scaleMax) {
+  const vs = variants[kind] || (variants[kind] = Array.from({ length: count }, (_, i) => build(i + 1)));
+  const mesh = new THREE.Mesh(vs[Math.floor(Math.random() * vs.length)], envMat);
+  mesh.castShadow = true; mesh.receiveShadow = true;
+  const g = new THREE.Group(); g.add(mesh); g.scale.setScalar(scaleMin + Math.random() * (scaleMax - scaleMin));
+  g.userData.mats = []; g.userData.anim = () => {};
+  return g;
+}
+const makeForestTree = () => Math.random() < 0.45 ? envObj('conifer', buildConifer, 4, 0.85, 1.3) : envObj('broadleaf', buildBroadleaf, 5, 0.85, 1.25);
+const makeBush = () => envObj('bush', buildBush, 5, 0.8, 1.3);
+const makeRock = () => envObj('rock', buildRock, 4, 0.7, 1.2);
 
 function makeCoral() {
   const g = new THREE.Group();
@@ -226,5 +335,5 @@ function makeItem(type) {
   return finalize(g);
 }
 
-window.WSM = { mat, setFlash, makeOctopus, makeSquid, makeFish, makePuffer, makeCreature, makeOak, makePalm, makeBush, makeRock, makeCoral, makeItem, ITEM_COLORS };
+window.WSM = { mat, setFlash, makeOctopus, makeSquid, makeFish, makePuffer, makeCreature, makeOak, makePalm, makeBush, makeRock, makeForestTree, envTime, makeCoral, makeItem, ITEM_COLORS };
 })();

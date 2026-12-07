@@ -1,7 +1,8 @@
 // 通常のスクリプト（ES モジュールではない）。Claude の Android アプリはモジュールを読み込めないため。
 (function () {
 'use strict';
-const { makeCreature, makeOak, makePalm, makeBush, makeRock, makeItem, ITEM_COLORS, setFlash } = window.WSM;
+const WSM = window.WSM;
+const { makeCreature, makeOak, makePalm, makeBush, makeRock, makeForestTree, makeItem, ITEM_COLORS, setFlash } = window.WSM;
 
 const $ = id => document.getElementById(id);
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -77,30 +78,178 @@ Object.assign(sun.shadow.camera, { left: -28, right: 28, top: 34, bottom: -34, n
 sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
 scene.add(sun, sun.target);
 
-// 海面
-const waterGeo = new THREE.PlaneGeometry(26, 130, 26, 130);
-const water = new THREE.Mesh(waterGeo, new THREE.MeshPhongMaterial({
-  color: 0x1597d4, specular: 0xcff4ff, shininess: 90, transparent: true, opacity: 0.78, flatShading: true,
-}));
-water.rotation.x = -Math.PI / 2; water.receiveShadow = true; water.renderOrder = 2; scene.add(water);
-const waveY = (x, z, t) => 0.16 * Math.sin(x * 0.55 + t * 1.6) + 0.14 * Math.sin(z * 0.45 - t * 1.3) + 0.07 * Math.sin((x + z) * 1.2 + t * 2.4);
-function updateWater(t) {
-  water.position.z = state.camZ - 35;
-  const p = waterGeo.attributes.position;
-  for (let i = 0; i < p.count; i++) p.setZ(i, waveY(p.getX(i), water.position.z - p.getY(i), t));
-  p.needsUpdate = true;
+// ================= 景色（海・砂浜・草地）=================
+// 画像素材は使わず、シェーダーで手続き的に描く（波・深さによる色・白波・空の映り込み・海底の光の網目・草のそよぎ）
+const env = { time: WSM.envTime };
+// 波：[x 方向の波数, z 方向の波数, 速さ, 高さ]。キャラの上下（waveY）と水面のシェーダーで同じ式を使う
+const WAVES = [[0.55, 0, 1.6, 0.16], [0, 0.45, -1.3, 0.14], [1.2, 1.2, 2.4, 0.07], [1.9, -1.1, 3.1, 0.035], [-1.4, 2.2, 2.7, 0.025]];
+const waveY = (x, z, t) => { let h = 0; for (const [kx, kz, w, a] of WAVES) h += a * Math.sin(kx * x + kz * z + w * t); return h; };
+const fl = n => n.toFixed(4);
+const GLSL = `
+uniform float uTime;
+varying vec3 vWPos;
+float hash21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float vnoise(vec2 p) { vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x), mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x), u.y); }
+float fbm(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { s += a * vnoise(p); p = p * 2.03 + 17.1; a *= 0.5; } return s; }
+float waveH(vec2 p, out vec2 g) { float h = 0.0, s; g = vec2(0.0);
+  ${WAVES.map(([kx, kz, w, a]) => `s = ${fl(kx)} * p.x + ${fl(kz)} * p.y + ${fl(w)} * uTime; h += ${fl(a)} * sin(s); g += ${fl(a)} * cos(s) * vec2(${fl(kx)}, ${fl(kz)});`).join('\n  ')}
+  return h; }
+// 海底〜砂浜の高さ：川の中央は深さ 3.4、岸に向かって上がり、|x|≈11 で水面に出る。岸の線は z でゆるく曲がる
+float bedY(vec2 p) {
+  float ax = abs(p.x) + 0.32 * sin(p.y * 0.21) + 0.2 * sin(p.y * 0.53 + 1.7);
+  return -3.4 + 4.0 * smoothstep(7.0, 12.3, ax);
 }
-const seabed = new THREE.Mesh(new THREE.PlaneGeometry(60, 140), new THREE.MeshStandardMaterial({ color: 0x3a9fb0 }));
-seabed.rotation.x = -Math.PI / 2; seabed.position.y = -3.4; scene.add(seabed);
+float bedH(vec2 p) { return bedY(p) + 0.22 * (vnoise(p * 0.35) - 0.5) * (1.0 - smoothstep(10.8, 12.2, abs(p.x))); }
+// 水の底でゆらめく光の網目（コースティクス）
+float caustic(vec2 p, float t) {
+  vec2 q = mod(p * 6.2831853, 6.2831853) - 250.0, i = q; float c = 1.0;
+  for (int n = 0; n < 4; n++) {
+    float tt = t * (1.0 - (3.5 / float(n + 1)));
+    i = q + vec2(cos(tt - i.x) + sin(tt + i.y), sin(tt - i.y) + cos(tt + i.x));
+    c += 1.0 / length(vec2(q.x / (sin(i.x + tt) / 0.005), q.y / (cos(i.y + tt) / 0.005)));
+  }
+  c = 1.17 - pow(c / 4.0, 1.4);
+  return pow(abs(c), 8.0);
+}
+`;
+// three.js の標準マテリアルの一部を差し替える（影・霧・ライトはそのまま使える）
+function patch(m, vert, frag) {
+  m.onBeforeCompile = sh => {
+    sh.uniforms.uTime = env.time;
+    sh.vertexShader = GLSL + sh.vertexShader;
+    sh.fragmentShader = GLSL + sh.fragmentShader;
+    for (const k in vert) sh.vertexShader = sh.vertexShader.replace(`#include <${k}>`, vert[k]);
+    for (const k in frag) sh.fragmentShader = sh.fragmentShader.replace(`#include <${k}>`, frag[k]);
+  };
+  const key = 'env' + (++patch.n); m.customProgramCacheKey = () => key; // 差し替え内容ごとに別のシェーダーとして扱わせる
+  return m;
+}
+patch.n = 0;
+const worldPosV = { begin_vertex: '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(position, 1.0)).xyz;' };
 
-// 岸（カメラ追従）
+// 海面：浅い所はエメラルド・深い所は青、岸と波の山に白波、斜めから見るほど空が映る
+const waterMat = patch(new THREE.MeshPhongMaterial({ color: 0x1597d4, specular: 0xffffff, shininess: 180, transparent: true }), {
+  begin_vertex: `vec3 transformed = vec3(position);
+    vec4 wp0 = modelMatrix * vec4(position, 1.0); vec2 g0; float h0 = waveH(wp0.xz, g0);
+    transformed.z += h0; vWPos = wp0.xyz + vec3(0.0, h0, 0.0);`,
+}, {
+  color_fragment: `
+    vec2 wg; float wh = waveH(vWPos.xz, wg);
+    float depth = wh - bedY(vWPos.xz);
+    diffuseColor.rgb = mix(vec3(0.03, 0.52, 0.50), vec3(0.01, 0.18, 0.40), smoothstep(0.0, 3.0, depth)); // 水は光をあまり返さないので暗めの色にする
+    diffuseColor.a = mix(0.1, 0.55, smoothstep(0.0, 2.6, depth));
+    float fn = fbm(vWPos.xz * vec2(0.9, 0.6) + vec2(0.0, uTime * 0.35));
+    float shore = smoothstep(0.6, 0.0, depth + (fn - 0.5) * 0.6) * smoothstep(0.3, 0.55, fn + 0.25 * sin(depth * 14.0 - uTime * 3.0));
+    float crest = smoothstep(0.26, 0.4, wh) * smoothstep(0.6, 0.78, fbm(vWPos.xz * vec2(3.2, 1.6) - uTime * 0.3));
+    float foam = clamp(shore + crest * 0.55, 0.0, 1.0);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.97, 0.99, 1.0), foam);
+    diffuseColor.a = max(diffuseColor.a, foam * 0.95);`,
+  normal_fragment_maps: `
+    vec2 rg = wg, q = vWPos.xz;
+    rg += 0.03 * cos(dot(q, vec2(3.1, 1.7)) + uTime * 4.1) * vec2(3.1, 1.7);
+    rg += 0.025 * cos(dot(q, vec2(-2.3, 3.6)) + uTime * 3.7) * vec2(-2.3, 3.6);
+    rg += 0.015 * cos(dot(q, vec2(5.3, -4.1)) + uTime * 5.3) * vec2(5.3, -4.1);
+    vec2 nq = q * 1.4 + vec2(uTime * 0.5, -uTime * 0.7);
+    float n0 = vnoise(nq), nx = vnoise(nq + vec2(0.06, 0.0)), nz = vnoise(nq + vec2(0.0, 0.06));
+    rg += vec2(nx - n0, nz - n0) / 0.06 * 0.07;
+    vec3 nW = normalize(mix(normalize(vec3(-rg.x, 1.0, -rg.y)), vec3(0.0, 1.0, 0.0), foam * 0.7));
+    normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);`,
+  opaque_fragment: `
+    vec3 vdW = normalize(cameraPosition - vWPos);
+    float fres = 0.04 + 0.96 * pow(1.0 - max(dot(nW, vdW), 0.0), 5.0);
+    vec3 rd = reflect(-vdW, nW);
+    float cloud = smoothstep(0.45, 0.8, fbm(rd.xz / max(rd.y, 0.2) * 0.6 + vWPos.xz * 0.012 + vec2(0.0, uTime * 0.02)));
+    vec3 sky = mix(vec3(0.45, 0.72, 0.98), vec3(1.0), cloud * 0.8);
+    outgoingLight = mix(outgoingLight, sky, clamp(fres * 1.2, 0.0, 0.4) * (1.0 - foam));
+    diffuseColor.a = max(diffuseColor.a, fres);
+    #include <opaque_fragment>`,
+});
+const water = new THREE.Mesh(new THREE.PlaneGeometry(26, 130, 26, 130), waterMat);
+water.rotation.x = -Math.PI / 2; water.receiveShadow = true; water.renderOrder = 2; water.frustumCulled = false; scene.add(water);
+function updateWater(t) { water.position.z = state.camZ - 35; env.time.value = t; }
+
+// 岸（カメラ追従）。川底から砂浜までは 1 枚の地面で、形は bedH（シェーダー）が決める
 const banks = new THREE.Group(); scene.add(banks);
+const bedMat = patch(new THREE.MeshStandardMaterial({ color: 0xe8d39c, roughness: 0.95 }), {
+  beginnormal_vertex: `vec4 bw = modelMatrix * vec4(position, 1.0);
+    float by = bedH(bw.xz), bdx = bedH(bw.xz + vec2(0.1, 0.0)) - by, bdz = bedH(bw.xz + vec2(0.0, 0.1)) - by;
+    vec3 objectNormal = normalize(vec3(-bdx / 0.1, bdz / 0.1, 1.0));`,
+  begin_vertex: `vec3 transformed = vec3(position); transformed.z = by; vWPos = vec3(bw.x, by, bw.z);`,
+}, {
+  color_fragment: `
+    vec2 p = vWPos.xz; float y = vWPos.y;
+    float n1 = fbm(p * 0.35), n2 = vnoise(p * 3.0);
+    vec3 dry = mix(vec3(0.90, 0.80, 0.56), vec3(0.98, 0.90, 0.68), n1) * (0.93 + 0.1 * n2);
+    vec3 wet = dry * vec3(0.70, 0.68, 0.62);
+    vec3 sub = mix(vec3(0.82, 0.78, 0.60), vec3(0.50, 0.64, 0.56), smoothstep(-0.5, -3.0, y));
+    float weed = smoothstep(0.55, 0.72, fbm(p * 0.18 + 7.0)) * smoothstep(-1.4, -2.8, y);
+    sub = mix(sub, vec3(0.24, 0.42, 0.26), weed * 0.75);
+    vec3 c = mix(sub, wet, smoothstep(-0.7, -0.05, y));
+    c *= mix(vec3(1.0), vec3(0.32, 0.62, 0.68), smoothstep(0.0, 3.2, -y)); // 水の中は深いほど赤が吸われて青緑に
+    diffuseColor.rgb = mix(c, dry, smoothstep(0.05, 0.4, y));`,
+  normal_fragment_maps: `
+    float ph = p.x * 0.6 + p.y * 2.6 + fbm(p * 0.4) * 5.0;
+    vec2 rgr = cos(ph) * vec2(0.6, 2.6) * 0.06 * (1.0 - smoothstep(-0.4, 0.1, y));
+    normal = normalize(normal + (viewMatrix * vec4(-rgr.x, 0.0, -rgr.y, 0.0)).xyz);`,
+  emissivemap_fragment: `#include <emissivemap_fragment>
+    float cd = clamp(-y, 0.0, 4.0);
+    totalEmissiveRadiance += vec3(0.6, 0.9, 1.0) * caustic(p * 0.15, uTime * 0.5) * 0.45 * smoothstep(0.0, 0.6, cd) * (1.0 - cd * 0.13);`,
+});
+const bed = new THREE.Mesh(new THREE.PlaneGeometry(26.8, 140, 80, 140), bedMat);
+bed.rotation.x = -Math.PI / 2; bed.receiveShadow = true; bed.frustumCulled = false; banks.add(bed);
+
+// 草地：色ムラ・乾いた所・小さな花。砂浜との境目はぼかす
+const grassMat = patch(new THREE.MeshStandardMaterial({ color: 0x6cc24a, roughness: 0.95 }), worldPosV, {
+  color_fragment: `
+    vec2 p = vWPos.xz;
+    float g1 = fbm(p * 0.12), g2 = fbm(p * 0.6 + 3.0), g3 = vnoise(p * 4.0);
+    vec3 c = mix(vec3(0.25, 0.52, 0.18), vec3(0.46, 0.70, 0.26), g1);
+    c = mix(c, vec3(0.58, 0.62, 0.32), smoothstep(0.6, 0.75, g2) * 0.6);
+    c *= 0.86 + 0.22 * g3;
+    vec2 cell = floor(p * 3.0); float fl = step(0.988, hash21(cell));
+    c = mix(c, mix(vec3(1.0, 0.95, 0.55), vec3(1.0, 0.65, 0.85), hash21(cell + 3.0)), fl * 0.85);
+    c = mix(vec3(0.88, 0.79, 0.55), c, smoothstep(13.4, 14.6 + 0.8 * vnoise(p * 0.5), abs(p.x)));
+    diffuseColor.rgb = c;`,
+});
 for (const s of [-1, 1]) {
-  const grass = new THREE.Mesh(new THREE.BoxGeometry(22, 1.4, 140), new THREE.MeshStandardMaterial({ color: 0x6cc24a }));
-  // 砂浜（x 9.6〜12.6）と重ならないよう草地は 12.6 から外側に置く（同じ高さで重なるとチラつく）
-  grass.position.set(s * 23.6, -0.12, 0); grass.receiveShadow = true; banks.add(grass);
-  const sand = new THREE.Mesh(new THREE.BoxGeometry(3, 1.4, 140), new THREE.MeshStandardMaterial({ color: 0xf2dc9b }));
-  sand.position.set(s * 11.1, -0.1, 0); sand.receiveShadow = true; banks.add(sand);
+  // 砂浜（|x| 13.4 まで）の外側に草地
+  const grass = new THREE.Mesh(new THREE.BoxGeometry(22, 1.4, 140), grassMat);
+  grass.position.set(s * 24.4, -0.12, 0); grass.receiveShadow = true; banks.add(grass);
+}
+
+// 草：小さな草の束をたくさん並べ、風でそよがせる。カメラについて回り、遠ざかった束は前に回す
+{
+  const blade = [], col = [], dark = new THREE.Color(0x2f6b22), light = new THREE.Color(0x9bd25a);
+  for (let i = 0; i < 4; i++) {
+    const a = i / 4 * Math.PI + Math.random() * 0.6, h = 0.3 + Math.random() * 0.3, w = 0.05;
+    const lx = Math.cos(a) * 0.12, lz = Math.sin(a) * 0.12, dx = Math.cos(a + 1.57) * w, dz = Math.sin(a + 1.57) * w;
+    blade.push(lx - dx, 0, lz - dz, lx + dx, 0, lz + dz, lx * 2.2, h, lz * 2.2);
+    col.push(dark.r, dark.g, dark.b, dark.r, dark.g, dark.b, light.r, light.g, light.b);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(blade, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(blade.map((_, i) => i % 3 === 1 ? 1 : 0), 3));
+  const m = patch(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), {
+    project_vertex: `
+      vec4 ip = instanceMatrix * vec4(transformed, 1.0);
+      float bz = instanceMatrix[3][2], cz = modelMatrix[3][2];
+      ip.z += mod(bz - cz + 70.0, 140.0) - 70.0 - bz;
+      float wz = ip.z + cz, hh = position.y;
+      ip.x += hh * hh * 2.2 * (0.3 * sin(uTime * 2.1 + ip.x * 0.4 + wz * 0.3) + 0.15 * sin(uTime * 3.7 + wz * 0.9));
+      vec4 mvPosition = modelViewMatrix * ip;
+      gl_Position = projectionMatrix * mvPosition;
+      vWPos = vec3(ip.x, ip.y, wz);`,
+  }, {});
+  const N = matchMedia('(pointer: coarse)').matches ? 3200 : 5200, tufts = new THREE.InstancedMesh(g, m, N), o = new THREE.Object3D();
+  for (let i = 0; i < N; i++) {
+    const s = i % 2 ? 1 : -1;
+    o.position.set(s * (13.8 + Math.pow(Math.random(), 1.3) * 16), 0.58, Math.random() * 140);
+    o.rotation.y = Math.random() * 6.28; o.scale.setScalar(0.7 + Math.random() * 0.8); o.updateMatrix();
+    tufts.setMatrixAt(i, o.matrix);
+  }
+  tufts.frustumCulled = false; banks.add(tufts);
 }
 
 // ================= 状態 =================
@@ -450,7 +599,12 @@ function spawnDecor(z) {
   for (const s of [-1, 1]) {
     if (Math.random() < 0.55) {
       const o = Math.random() < 0.7 ? makeBush() : makeRock();
-      o.position.set(s * rand(13, 24), 0.55, z + rand(-1, 1)); o.rotation.y = rand(0, 6); scene.add(o);
+      o.position.set(s * rand(14.2, 25), 0.58, z + rand(-1, 1)); o.rotation.y = rand(0, 6); scene.add(o);
+      world.decor.push({ obj: o, z: o.position.z });
+    }
+    if (Math.random() < 0.6) { // 奥の森（顔のない木）
+      const o = makeForestTree();
+      o.position.set(s * rand(16, 30), 0.58, z + rand(-1, 1)); o.rotation.y = rand(0, 6); scene.add(o);
       world.decor.push({ obj: o, z: o.position.z });
     }
   }
@@ -1130,7 +1284,7 @@ function updateCamera(dt) {
   scene.fog.near = 40 * k; scene.fog.far = 90 * k;
   camera.position.set(cx + rand(-s, s), 16.5 * k + rand(-s, s), state.camZ + 12 * k);
   camera.lookAt(cx * 0.6, 0, state.camZ - 7);
-  banks.position.z = state.camZ - 35; seabed.position.z = state.camZ - 35;
+  banks.position.z = state.camZ - 35;
   // 影のチラつき防止：光源の位置を影マップの 1 ピクセル単位にそろえて動かす
   const tx = 56 / 2048, sz = Math.round((state.camZ - 10) / tx) * tx;
   sun.position.set(10, 28, sz + 18); sun.target.position.set(0, 0, sz);
