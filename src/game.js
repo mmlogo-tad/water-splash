@@ -15,9 +15,9 @@ const CFG = { laneHalf: 8.8, scroll: 4.2, stageLen: 170, stageLength: 850, diveY
 
 // speed＝水面での速さ / diveSpeed＝潜っているときの速さ / weapon＝メイン武器（キャラ固定）。ボムは全キャラ共通のサブ攻撃
 const CHARS = {
-  octopus: { name: 'タコ', color: 0xff7a59, speed: 6.5, diveSpeed: 4.2, tankMax: 120, hp: 120, weapon: 'rapid', special: 'octorush', specialName: 'タコ足ラッシュ' },
-  squid:   { name: 'イカ', color: 0xf4f0ff, speed: 7.8, diveSpeed: 6.5, tankMax: 100, hp: 100, weapon: 'beam', special: 'megabeam', specialName: 'メガインクビーム' },
-  fish:    { name: 'サカナ', color: 0x4fc3ff, speed: 8.0, diveSpeed: 11.5, tankMax: 90, hp: 90, weapon: 'pistol', special: 'barrier', specialName: 'バブルバリア' },
+  octopus: { name: 'タコ', color: 0xff7a59, speed: 6.5, diveSpeed: 6.2, tankMax: 120, hp: 120, weapon: 'rapid', special: 'octorush', specialName: 'タコ足ラッシュ' },
+  squid:   { name: 'イカ', color: 0xf4f0ff, speed: 7.8, diveSpeed: 8.4, tankMax: 100, hp: 100, weapon: 'beam', special: 'megabeam', specialName: 'メガインクビーム' },
+  fish:    { name: 'サカナ', color: 0x4fc3ff, speed: 8.0, diveSpeed: 12.5, tankMax: 90, hp: 90, weapon: 'pistol', special: 'barrier', specialName: 'バブルバリア' },
 };
 const WEAPONS = {
   rapid:  { name: '連射ピストル', cost: 1.6, rate: 0.055, dmg: 0.9, speed: 26, spread: 0.07, size: 0.12, color: 0xffb08f },
@@ -739,13 +739,13 @@ function explode(b) {
 function damageTarget(t, dmg) {
   if (t.dead) return;
   t.hp -= dmg; t.flash = 0.08;
-  if (state.mode === 'play') player.sp = Math.min(100, player.sp + dmg * SP_GAIN);
+  if (state.mode === 'play' && player.specialT <= 0) player.sp = Math.min(100, player.sp + dmg * SP_GAIN); // スペシャル中は SP が貯まらない
   if (t.hp <= 0) killTarget(t);
 }
 function killTarget(t) {
   t.dead = true; scene.remove(t.obj); if (t.beamMesh) scene.remove(t.beamMesh);
   state.score += t.score; sfx('kill');
-  if (state.mode === 'play') player.sp = Math.min(100, player.sp + 5);
+  if (state.mode === 'play' && player.specialT <= 0) player.sp = Math.min(100, player.sp + 5);
   if (t.kind === 'tree') { burst(t.x, 2.5, t.z, 18, 0x3fae4a, 5, 0.2, 1); burst(t.x, 1, t.z, 8, 0x7a4b2a, 4, 0.18, 0.8); }
   else { explosionFx(t.x, t.z, t.boss ? 6 : 1.6, 0xffffff); burst(t.x, 0.8, t.z, t.boss ? 40 : 12, t.d.color, t.boss ? 9 : 5, 0.16, 1); }
   if (t.boss) { state.shake = 1.2; state.clearT = 1.8; $('bossBar').classList.remove('show'); }
@@ -773,7 +773,7 @@ function createPlayer(type) {
   bubble.visible = false; scene.add(bubble);
   const reticle = makeReticle();
   return { type, c, obj, beam, core, bubble, reticle, aimDist: 10, lockOn: null, x: 0, z: state.camZ - 1, vx: 0, vz: 0, depth: 0, hp: c.hp, tank: c.tankMax, alert: 0, underT: 0,
-    sp: 0, weapon: c.weapon, fireCd: 0, bombCd: 0, invuln: 0, megaBeamT: 0, barrierT: 0, rushT: 0, rushCd: 0, rushA: 0, doubleT: 0, speedT: 0, healFx: 0, dir: new THREE.Vector3(0, 0, -1), wasUnder: false, bubbleT: 0 };
+    sp: 0, weapon: c.weapon, fireCd: 0, bombCd: 0, invuln: 0, megaBeamT: 0, barrierT: 0, rushT: 0, rushCd: 0, rushA: 0, doubleT: 0, speedT: 0, healFx: 0, specialT: 0, dir: new THREE.Vector3(0, 0, -1), wasUnder: false, bubbleT: 0 };
 }
 
 // 的のような四角い照準（四隅のカギ＋中心の点）。水面に寝かせて表示
@@ -823,9 +823,10 @@ function trySpecial() {
   if (player.sp < 100 || state.mode !== 'play') return;
   player.sp = 0; sfx('special'); banner(player.c.specialName + '！', 'special');
   const sp = player.c.special;
-  if (sp === 'megabeam') player.megaBeamT = 3.2;
-  if (sp === 'barrier') player.barrierT = 6;
-  if (sp === 'octorush') { player.rushT = 3.5; player.rushCd = 0; }
+  const T = { megabeam: 3.2, barrier: 6, octorush: 3.5 }[sp];
+  if (sp === 'megabeam') player.megaBeamT = T;
+  if (sp === 'octorush') { player.rushT = T; player.rushCd = 0; }
+  player.specialT = T; player.barrierT = Math.max(player.barrierT, T); // スペシャル中はどのキャラもバリアで攻撃を受けない
 }
 
 function updatePlayer(dt) {
@@ -972,7 +973,7 @@ function updatePlayer(dt) {
     p.bubble.material.opacity = p.barrierT < 1.2 && Math.floor(state.t * 10) % 2 ? 0.1 : 0.3;
     for (const e of world.enemies) if (!e.dead && Math.hypot(e.x - p.x, e.z - p.z) < 1.8 + e.radius) damageTarget(e, 25 * dt);
   } else p.bubble.visible = false;
-  p.doubleT = Math.max(0, p.doubleT - dt); p.speedT = Math.max(0, p.speedT - dt);
+  p.doubleT = Math.max(0, p.doubleT - dt); p.speedT = Math.max(0, p.speedT - dt); p.specialT = Math.max(0, p.specialT - dt);
 }
 
 // ================= アイテム =================
@@ -990,7 +991,7 @@ function updateItems(dt) {
     it.obj.position.set(it.x, 1.0 + waveY(it.x, it.z, state.t) * 0.8 + Math.sin(it.t * 3) * 0.12, it.z);
     it.obj.userData.anim(it.t);
     it.obj.visible = it.life > 3 || Math.floor(it.t * 8) % 2 === 0; // 消える前に点滅
-    if (player && state.mode === 'play' && Math.hypot(player.x - it.x, player.z - it.z) < 1.4) { takeItem(it.type); it.dead = true; }
+    if (player && state.mode === 'play' && player.depth < 0.4 && Math.hypot(player.x - it.x, player.z - it.z) < 1.4) { takeItem(it.type); it.dead = true; } // 潜っていると取れない
     if (it.life <= 0 || it.z > state.camZ + 14) it.dead = true;
     if (it.dead) scene.remove(it.obj);
   }
@@ -1163,7 +1164,7 @@ for (const [k, c] of Object.entries(CHARS)) {
   const el = document.createElement('button'); el.className = 'card';
   const bar = (label, v) => `<div class="stat"><span>${label}</span><i style="width:${v * 100}%"></i></div>`;
   el.innerHTML = `<div class="cname" style="color:#${c.color.toString(16).padStart(6, '0')}">${c.name}</div>
-    ${bar('スピード', c.speed / 10)}${bar('潜水', c.diveSpeed / 12)}${bar('HP', c.hp / 120)}
+    ${bar('スピード', c.speed / 10)}${bar('潜水', c.diveSpeed / 13)}${bar('HP', c.hp / 120)}
     <div class="csp">${WEAPONS[c.weapon].name}</div><div class="csp">SP：${c.specialName}</div>`;
   // スマホは最初のタップで確実に始まるよう pointerup でも開始する（iOS はホバー処理で click が遅れることがある）
   const go = () => { if (state.mode === 'title' && !menuOpen) startGame(k); };
