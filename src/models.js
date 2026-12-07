@@ -158,6 +158,83 @@ function makeOctopus(color, angry) {
   return finalize(g);
 }
 
+// ---------- タコの子（プレイヤーのタコ）：タコの頭の帽子をかぶった人型。両手で水鉄砲を構える ----------
+// 根元から先へ細くなるチューブ（腕・脚・帽子のすその足）
+function taperTube(pts, r0, r1, seg = 14, rad = 10) {
+  const curve = new THREE.CatmullRomCurve3(pts.map(p => new THREE.Vector3(p[0], p[1], p[2])));
+  const geo = new THREE.TubeGeometry(curve, seg, 1, rad, false);
+  const P = geo.attributes.position, N = geo.attributes.normal, c = new THREE.Vector3();
+  for (let i = 0; i <= seg; i++) {
+    curve.getPointAt(i / seg, c); const r = r0 + (r1 - r0) * Math.pow(i / seg, 0.9);
+    for (let j = 0; j <= rad; j++) { const k = i * (rad + 1) + j; P.setXYZ(k, c.x + N.getX(k) * r, c.y + N.getY(k) * r, c.z + N.getZ(k) * r); }
+  }
+  geo.computeBoundingSphere(); return geo;
+}
+const ball = (r, w = 20, h = 14) => new THREE.SphereGeometry(r, w, h);
+
+function makeBlaster() {
+  const g = new THREE.Group();
+  const bodyM = toon(0xffd23f, { gloss: 0.8 }), tankM = toon(0x46d9ff, { gloss: 1 }), tipM = toon(0xff6b4a, { gloss: 0.6 }), dark = toon(0x2b2f4a, { gloss: 0.3 });
+  const body = new THREE.Mesh(G('blBody', () => new THREE.CapsuleGeometry(0.085, 0.42, 6, 14)), bodyM); body.rotation.x = Math.PI / 2; g.add(body);
+  const tank = new THREE.Mesh(G('blTank', () => ball(0.13)), tankM); tank.position.set(0, 0.13, 0.12); g.add(tank);
+  const nozzle = new THREE.Mesh(G('blNoz', () => new THREE.CylinderGeometry(0.04, 0.055, 0.2, 12)), tipM); nozzle.rotation.x = Math.PI / 2; nozzle.position.z = -0.34; g.add(nozzle);
+  const grip = new THREE.Mesh(G('blGrip', () => new THREE.CapsuleGeometry(0.045, 0.12, 4, 8)), dark); grip.position.set(0, -0.12, 0.1); grip.rotation.x = 0.3; g.add(grip);
+  return g;
+}
+
+function makeOctoKid(color) {
+  const g = new THREE.Group();
+  const hoodM = toon(color, { gloss: 0.7 }), skinM = toon(0xffdcc4, { gloss: 0.25 }), suitM = toon(0x283566, { gloss: 0.5 });
+  const trimM = toon(new THREE.Color(color).lerp(new THREE.Color(0xffffff), 0.35), { gloss: 0.5 });
+  const body = new THREE.Group(); g.add(body);
+  // 脚（水の中でバタ足）
+  const legs = [-1, 1].map(s => {
+    const piv = new THREE.Group(); piv.position.set(s * 0.15, 0.02, 0); body.add(piv);
+    piv.add(new THREE.Mesh(G('kidLeg', () => taperTube([[0, 0, 0], [0.02, -0.35, 0.02], [0.03, -0.68, 0.06]], 0.12, 0.085)), suitM));
+    const foot = new THREE.Mesh(G('kidFoot', () => ball(0.1)), skinM); foot.scale.set(0.9, 0.7, 1.3); foot.position.set(0.03, -0.72, 0.0); piv.add(foot);
+    return piv;
+  });
+  // 胴（ウェットスーツ）と襟
+  const torso = new THREE.Mesh(G('kidTorso', () => smoothLathe([[0, 0.84], [0.17, 0.82], [0.27, 0.72], [0.3, 0.5], [0.28, 0.25], [0.25, 0.05], [0.18, -0.06], [0, -0.08]], 24, 24)), suitM);
+  torso.scale.z = 0.82; body.add(torso);
+  const collar = new THREE.Mesh(G('kidCollar', () => new THREE.TorusGeometry(0.16, 0.045, 8, 20)), trimM); collar.rotation.x = Math.PI / 2; collar.position.y = 0.82; body.add(collar);
+  const belt = new THREE.Mesh(G('kidBelt', () => new THREE.TorusGeometry(0.27, 0.04, 8, 24)), trimM); belt.rotation.x = Math.PI / 2; belt.position.y = 0.2; belt.scale.y = 0.82; body.add(belt);
+  // 頭：顔＋タコの頭の帽子（後ろにふくらむ）＋すそから垂れる短い足
+  const head = new THREE.Group(); head.position.y = 1.2; body.add(head);
+  const face = new THREE.Mesh(G('kidFace', () => ball(0.44, 28, 20)), skinM); face.scale.set(1, 0.95, 0.95); head.add(face);
+  const hood = new THREE.Mesh(G('kidHood', () => smoothLathe([[0, 0.98], [0.28, 0.94], [0.48, 0.8], [0.58, 0.6], [0.6, 0.4], [0.56, 0.22], [0.5, 0.12], [0.3, 0.1], [0, 0.1]], 36, 32)), hoodM);
+  hood.position.set(0, -0.12, 0.08); hood.rotation.x = 0.38; head.add(hood);
+  const fringe = [];
+  for (let i = 0; i < 7; i++) {
+    const a = (i / 6 - 0.5) * 3.9 + Math.PI; // 0＝正面。正面（顔）を空けて横と後ろに並べる
+    const back = Math.max(0, -Math.cos(a)), len = 0.38 + back * 0.22;
+    const piv = new THREE.Group(); piv.position.set(Math.sin(a) * 0.47, 0.02 - back * 0.1, -Math.cos(a) * 0.47 + 0.08); piv.rotation.y = -a; head.add(piv);
+    piv.add(new THREE.Mesh(G('kidFr' + i, () => taperTube([[0, 0, 0], [0, -len * 0.45, -0.04], [0, -len * 0.85, -0.05], [0, -len, -0.14], [0, -len * 0.9, -0.21]], 0.1, 0.03, 16, 10)), hoodM));
+    fringe.push(piv);
+  }
+  addEyes(head, -0.04, -0.37, 0.17, 0.14, false);
+  const blushM = toon(0xff9aa6, { gloss: 0 });
+  for (const s of [-1, 1]) { const b = new THREE.Mesh(G('kidBlush', () => ball(0.06, 12, 8)), blushM); b.scale.set(1.2, 0.6, 0.4); b.position.set(s * 0.25, -0.16, -0.36); head.add(b); }
+  const mouth = new THREE.Mesh(G('kidMouth', () => new THREE.TorusGeometry(0.045, 0.014, 6, 12, Math.PI)), toon(0x5a2030, { gloss: 0 }));
+  mouth.rotation.z = Math.PI; mouth.position.set(0, -0.2, -0.41); head.add(mouth);
+  // 腕と水鉄砲：両手で胸の前に構える
+  const gun = makeBlaster(); gun.position.set(0.04, 0.5, -0.6); body.add(gun);
+  const hands = [[0.1, 0.4, -0.5], [-0.03, 0.5, -0.82]];
+  [-1, 1].forEach((s, i) => {
+    const sh = [s * 0.3, 0.68, 0], hd = s > 0 ? hands[0] : hands[1], el = [s * 0.36, 0.42, -0.2];
+    const sleeve = new THREE.Mesh(G('kidSleeve', () => ball(0.11)), suitM); sleeve.position.set(sh[0], sh[1], sh[2]); body.add(sleeve);
+    body.add(new THREE.Mesh(G('kidArm' + i, () => taperTube([sh, el, hd], 0.08, 0.065)), skinM));
+    const hand = new THREE.Mesh(G('kidHand', () => ball(0.08)), skinM); hand.position.set(hd[0], hd[1], hd[2]); body.add(hand);
+  });
+  g.userData.anim = (t) => {
+    legs[0].rotation.x = Math.sin(t * 7) * 0.5; legs[1].rotation.x = -Math.sin(t * 7) * 0.5;
+    body.rotation.z = Math.sin(t * 2.1) * 0.04;
+    head.rotation.z = Math.sin(t * 1.7 + 1) * 0.05;
+    fringe.forEach((f, i) => { f.rotation.x = Math.sin(t * 3 + i * 0.9) * 0.18; });
+  };
+  return finalize(g);
+}
+
 function makeSquid(color, angry) {
   const g = new THREE.Group(); const m = mat(color);
   const m2 = mat(new THREE.Color(color).multiplyScalar(0.8));
@@ -222,6 +299,7 @@ function makePuffer(color, angry) {
 }
 
 function makeCreature(sp, color, angry) {
+  if (sp === 'octopus' && !angry) return makeOctoKid(color); // プレイヤーのタコは人型。敵のタコは今までどおり
   return { octopus: makeOctopus, squid: makeSquid, fish: makeFish, puffer: makePuffer }[sp](color, angry);
 }
 
