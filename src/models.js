@@ -5,11 +5,52 @@
 
 const geoCache = {};
 const G = (k, f) => geoCache[k] || (geoCache[k] = f());
-const mat = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.5, ...o });
+// ---------- アニメ調（トゥーン）：はっきりした 3 段の陰・つるっとした白いツヤ・ふちの明るさ・輪郭線 ----------
+const toonRamp = (() => { const t = new THREE.DataTexture(new Uint8Array([120, 120, 120, 255, 200, 200, 200, 255, 255, 255, 255, 255]), 3, 1);
+  t.minFilter = t.magFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true; return t; })();
+const TOON_GLSL = `
+varying vec3 vObj; varying vec3 vSuck;
+`;
+// o.gloss：ツヤの強さ（0〜1）/ o.suckers：タコの足の裏の吸盤を描く
+function toon(color, o = {}) {
+  const m = new THREE.MeshToonMaterial({ color, gradientMap: toonRamp });
+  for (const k of ['emissive', 'emissiveIntensity', 'transparent', 'opacity', 'depthWrite', 'side']) if (o[k] !== undefined) m[k] = o[k];
+  const gloss = o.gloss ?? (o.roughness !== undefined && o.roughness < 0.4 ? 0.9 : 0.55);
+  m.defines = { GLOSS: gloss.toFixed(2) };
+  if (o.suckers) m.defines.SUCKERS = '';
+  m.onBeforeCompile = sh => {
+    sh.vertexShader = TOON_GLSL + 'attribute vec3 aSuck;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvObj = position; vSuck = aSuck;');
+    sh.fragmentShader = TOON_GLSL + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+      #ifdef SUCKERS
+        float rad = vSuck.z, spc = 0.12;
+        float band = smoothstep(rad * 1.4, rad * 1.1, abs(vSuck.y));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0, 0.88, 0.82), band);
+        float d = length(vec2((fract(vSuck.x / spc) - 0.5) * spc, vSuck.y)), rr = min(rad * 0.6, 0.05);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.95, 0.55, 0.55), step(d, rr * 0.55) * band);
+      #endif`).replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      vec3 Vd = normalize(vViewPosition);
+      #if NUM_DIR_LIGHTS > 0
+        vec3 Hd = normalize(directionalLights[0].direction + Vd);
+        float spec = smoothstep(0.975, 0.985, dot(normal, Hd)) + 0.18 * smoothstep(0.9, 0.91, dot(normal, Hd));
+        totalEmissiveRadiance += vec3(spec * GLOSS);
+      #endif
+      totalEmissiveRadiance += diffuseColor.rgb * 0.3 * smoothstep(0.6, 0.72, 1.0 - abs(dot(normal, Vd)));`);
+  };
+  return m;
+}
+const mat = toon;
+// 輪郭線：同じ形を少し太らせて裏側だけ濃い色で描く（形が変わるタコの足にもそのまま付いてくる）
+const outlineMat = new THREE.MeshBasicMaterial({ color: 0x1d1633, side: THREE.BackSide });
+outlineMat.onBeforeCompile = sh => { sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', 'vec3 transformed = position + normal * 0.03;'); };
 
 function finalize(g) {
-  const mats = new Set();
-  g.traverse(o => { if (o.isMesh) { o.castShadow = true; [].concat(o.material).forEach(m => mats.add(m)); } });
+  const mats = new Set(), meshes = [];
+  g.traverse(o => { if (o.isMesh) { o.castShadow = true; [].concat(o.material).forEach(m => mats.add(m)); meshes.push(o); } });
+  for (const o of meshes) {
+    const gm = o.geometry; if (!gm.boundingSphere) gm.computeBoundingSphere();
+    if (gm.boundingSphere.radius < 0.12 || o.material.side === THREE.BackSide) continue; // 小さすぎる物（トゲ・目の光）は線なし
+    const line = new THREE.Mesh(gm, outlineMat); line.raycast = () => {}; o.add(line);
+  }
   g.userData.mats = [...mats];
   if (!g.userData.anim) g.userData.anim = () => {};
   return g;
@@ -20,10 +61,10 @@ function setFlash(g, f) {
 }
 
 function addEyes(g, y, z, spread, r, angry) {
-  const white = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.35, clearcoat: 0.5, clearcoatRoughness: 0.1, emissive: 0x4a4a4a });
-  const black = new THREE.MeshPhysicalMaterial({ color: 0x0a0a16, roughness: 0.15, clearcoat: 1, clearcoatRoughness: 0.03 });
+  const white = toon(0xffffff, { gloss: 0.4 });
+  const black = toon(0x15122a, { gloss: 1 });
   const shine = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  const browM = mat(0x2a1a10, { roughness: 0.6 });
+  const browM = toon(0x2a1a2a, { gloss: 0.2 });
   for (const s of [-1, 1]) {
     const w = new THREE.Mesh(G('eyeW' + r, () => new THREE.SphereGeometry(r, 28, 20)), white);
     w.position.set(s * spread, y, z); g.add(w);
@@ -39,44 +80,8 @@ function addEyes(g, y, z, spread, r, angry) {
   }
 }
 
-// ---------- なめらかな肌：濡れたツヤ（クリアコート）・やわらかい照り（シーン）・斑点・お腹側が明るい・ふちがほんのり透ける ----------
-// 吸盤：aSuck＝(長さ方向の位置, 裏側の線からの横のずれ, その場所の太さ)。体など吸盤のない所は 0
-const SKIN_GLSL = `
-varying vec3 vObj; varying vec3 vSuck;
-float h31(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
-float n3(vec3 x) { vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(mix(h31(i), h31(i + vec3(1, 0, 0)), f.x), mix(h31(i + vec3(0, 1, 0)), h31(i + vec3(1, 1, 0)), f.x), f.y),
-             mix(mix(h31(i + vec3(0, 0, 1)), h31(i + vec3(1, 0, 1)), f.x), mix(h31(i + vec3(0, 1, 1)), h31(i + vec3(1, 1, 1)), f.x), f.y), f.z); }
-`;
-function skinMat(color, o = {}) {
-  const c = new THREE.Color(color);
-  const m = new THREE.MeshPhysicalMaterial({ color: c, roughness: 0.45, clearcoat: 0.6, clearcoatRoughness: 0.22,
-    sheen: 0.7, sheenRoughness: 0.45, sheenColor: c.clone().lerp(new THREE.Color(0xffffff), 0.55) });
-  m.defines = { SPOTS: (o.spots ?? 0.3).toFixed(2), BELLY: (o.belly ?? 0.35).toFixed(2), SPOTSCALE: (o.spotScale ?? 6).toFixed(2) };
-  m.onBeforeCompile = sh => {
-    sh.vertexShader = SKIN_GLSL + 'attribute vec3 aSuck;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvObj = position; vSuck = aSuck;');
-    sh.fragmentShader = SKIN_GLSL + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
-      float sp = smoothstep(0.6, 0.7, n3(vObj * SPOTSCALE)) + 0.5 * smoothstep(0.66, 0.72, n3(vObj * SPOTSCALE * 2.3 + 5.0));
-      diffuseColor.rgb *= 1.0 - min(sp, 1.0) * SPOTS;
-      diffuseColor.rgb *= 0.95 + 0.08 * n3(vObj * 18.0);
-      vec3 pale = mix(diffuseColor.rgb, vec3(1.0, 0.93, 0.88), BELLY);
-      diffuseColor.rgb = mix(diffuseColor.rgb, pale, smoothstep(0.55, 0.15, vObj.y));
-      float hasS = step(0.001, vSuck.z);
-      if (hasS > 0.5) {
-        float rad = vSuck.z, spc = 0.11;
-        float band = smoothstep(rad * 1.5, rad * 0.7, abs(vSuck.y));
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0, 0.86, 0.8), band * 0.85);
-        float d = length(vec2((fract(vSuck.x / spc) - 0.5) * spc, vSuck.y));
-        float rr = min(rad * 0.55, 0.045);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0, 0.93, 0.9), smoothstep(rr, rr * 0.75, d) * band);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.78, 0.52, 0.5), smoothstep(rr * 0.5, rr * 0.3, d) * band);
-      }`).replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-      float rim = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 3.0);
-      totalEmissiveRadiance += diffuseColor.rgb * (rim * 0.45 + 0.05);`);
-  };
-  return m;
-}
-const smoothLathe = (pts, n, seg) => new THREE.LatheGeometry(new THREE.SplineCurve(pts.map(([x, y]) => new THREE.Vector2(x, y))).getPoints(n), seg);
+// 輪郭の点は上から下へ書く（面の表が外を向くよう、ここで下から上へ並べ直す）
+const smoothLathe = (pts, n, seg) => new THREE.LatheGeometry(new THREE.SplineCurve(pts.map(([x, y]) => new THREE.Vector2(x, y))).getPoints(n).reverse(), seg);
 
 function addGun(g, x, y, z, enemy) {
   const m = mat(enemy ? 0x333344 : 0xffd23f, { roughness: 0.35 });
@@ -138,12 +143,12 @@ function makeOctoTentacles(m) {
 }
 
 function makeOctopus(color, angry) {
-  const g = new THREE.Group(); const m = skinMat(color, { spots: 0.16, spotScale: 7 });
+  const g = new THREE.Group(); const m = toon(color, { gloss: 0.7 }), legM = toon(color, { gloss: 0.6, suckers: true });
   const headPiv = new THREE.Group(); headPiv.position.y = 0.4; headPiv.rotation.x = 0.14; g.add(headPiv);
   const head = new THREE.Mesh(G('octoBody', () => smoothLathe(
     [[0, 1.66], [0.3, 1.6], [0.53, 1.44], [0.68, 1.2], [0.72, 0.98], [0.66, 0.76], [0.55, 0.58], [0.47, 0.46], [0.47, 0.36], [0.4, 0.27], [0.2, 0.21], [0, 0.2]], 48, 40)), m);
   head.position.y = -0.4; headPiv.add(head);
-  const tents = makeOctoTentacles(m); g.add(tents);
+  const tents = makeOctoTentacles(legM); g.add(tents);
   addEyes(headPiv, 0.56, -0.6, 0.27, 0.18, angry);
   addGun(g, 0, 0.45, -0.85, angry);
   g.userData.anim = (t) => {
