@@ -1,4 +1,4 @@
-// 起動スクリプト。Three.js → models.js → game.js を順に読み込み、
+// 起動スクリプト。Three.js とモデルを読み込んでから game.js を起動し、
 // 失敗したら原因を画面下に出す。操作説明ではなくエラー表示なので CLAUDE.md のルールの対象外。
 (function () {
   var shown = false;
@@ -44,7 +44,24 @@
     // 古いファイルがキャッシュに残って、新しい index.html と食い違わないように毎回取り直す
     var v = '?v=' + Date.now();
     load(['src/models.js' + v], 0, function () {
-      load(['src/game.js' + v], 0, function () {}, function () { showErr('game.js を読み込めません'); });
+      function startGame() {
+        load(['src/game.js' + v], 0, function () {}, function () { showErr('game.js を読み込めません'); });
+      }
+      function useFallback(err) {
+        console.warn('従来のキャラクターモデルを使用します', err);
+        startGame();
+      }
+      load(['src/vendor/GLTFLoader.js' + v], 0, function () {
+        if (location.protocol === 'file:') {
+          // file:// では fetch が隣の GLB を読めないので、同じデータをスクリプトで読み込む。
+          load(['glb/characters.file.js' + v], 0, function () {
+            window.WSM.loadCreatures(window.WS_CHARACTER_GLBS).then(startGame, useFallback);
+            delete window.WS_CHARACTER_GLBS;
+          }, function () { useFallback('characters.file.js を読み込めません'); });
+        } else {
+          window.WSM.loadCreatures().then(startGame, useFallback);
+        }
+      }, function () { useFallback('GLTFLoader.js を読み込めません'); });
     }, function () { showErr('models.js を読み込めません'); });
   }, function () { showErr('Three.js を読み込めません'); });
 

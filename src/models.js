@@ -1,4 +1,4 @@
-// プリミティブで組んだキャラクター・木のモデル。前方は -Z。
+// キャラクター・木のモデル。前方は -Z。
 // 通常のスクリプト（ES モジュールではない）。THREE はグローバル、公開関数は window.WSM に載せる。
 (function () {
 'use strict';
@@ -48,8 +48,9 @@ function finalize(g) {
   const mats = new Set(), meshes = [];
   g.traverse(o => { if (o.isMesh) { o.castShadow = true; [].concat(o.material).forEach(m => mats.add(m)); meshes.push(o); } });
   for (const o of meshes) {
+    if (o.userData.noLine) continue;
     const gm = o.geometry; if (!gm.boundingSphere) gm.computeBoundingSphere();
-    if (gm.boundingSphere.radius < 0.12 || o.material.side === THREE.BackSide || o.userData.noLine) continue; // 小さすぎる物（トゲ・目の光）は線なし
+    if (gm.boundingSphere.radius < 0.12 || o.material.side === THREE.BackSide) continue; // 小さすぎる物（トゲ・目の光）は線なし
     const line = new THREE.Mesh(gm, outlineMat); line.raycast = () => {}; o.add(line);
   }
   g.userData.mats = [...mats];
@@ -58,7 +59,10 @@ function finalize(g) {
 }
 
 function setFlash(g, f) {
-  for (const m of g.userData.mats) if (m.emissive) m.emissive.setRGB(f, f * 0.9, f * 0.9);
+  for (const m of g.userData.mats) if (m.emissive) {
+    const base = m.userData.baseEmissive;
+    m.emissive.setRGB((base?.r ?? 0) + f, (base?.g ?? 0) + f * 0.9, (base?.b ?? 0) + f * 0.9);
+  }
 }
 
 // o.iris：黒目のまわりの色（茶色など）/ o.lid：まぶたの色（体の色）
@@ -155,7 +159,7 @@ function makeOctoTentacles(m) {
   return mesh;
 }
 
-function makeOctopus(color, angry) {
+function makeProceduralOctopus(color, angry) {
   const g = new THREE.Group(); const m = toon(color, { gloss: 0.7 }), legM = toon(color, { gloss: 0.6, suckers: true });
   // 大きな丸い頭を少し後ろに傾け、顔（目と口）を前の下側に
   const headPiv = new THREE.Group(); headPiv.position.y = 0.4; headPiv.rotation.x = 0.3; g.add(headPiv);
@@ -172,8 +176,7 @@ function makeOctopus(color, angry) {
   tongue.scale.set(1.3, 0.55, 0.6); tongue.position.set(0, -0.09, -0.02); tongue.userData.noLine = true; mouth.add(tongue);
   const teeth = new THREE.Mesh(G('octoTeeth', () => new THREE.BoxGeometry(angry ? 0.3 : 0.32, 0.045, 0.05)), toon(0xffffff, { gloss: 0.3 }));
   teeth.position.set(0, -0.025, -0.03); teeth.userData.noLine = true; mouth.add(teeth);
-  if (angry) addGun(g, 0.45, 0.4, -0.75, true);
-  else { const gun = makeBlaster(); gun.position.set(0.5, 0.42, -0.7); gun.rotation.y = 0.1; g.add(gun); }
+  addOctopusBlaster(g, angry);
   g.userData.anim = (t) => {
     const br = 1 + Math.sin(t * 2.2) * 0.025; head.scale.set(br, 1 / br, br); // 息をするようにふくらむ
     tents.userData.update(t);
@@ -181,8 +184,101 @@ function makeOctopus(color, angry) {
   return finalize(g);
 }
 
+const creatureModels = {
+  octopus: { file: 'octo_character', material: 'Octo', fallback: makeProceduralOctopus },
+  squid: { file: 'squid_character', material: 'Squid', fallback: makeProceduralSquid, gun: [0.28, 0.52, -0.43] },
+  fish: { file: 'fish_character', material: 'Fish', fallback: makeProceduralFish, gun: [0.32, 0.35, -0.69], scale: 1.35, clipPrefix: 'Surface' },
+};
+const creatureAssets = {};
+
+function loadCreatures(embedded) {
+  return Promise.all(Object.entries(creatureModels).map(async ([species, { file }]) => {
+    try {
+      creatureAssets[species] = await loadCreature(file, embedded?.[file]);
+    } catch (err) {
+      console.warn(file + '.glb を読み込めないため従来のモデルを使用します', err);
+    }
+  }));
+}
+
+async function loadCreature(file, encoded) {
+  let timeout;
+  const loader = new THREE.GLTFLoader();
+  try {
+    const model = encoded
+      ? loader.parseAsync(Uint8Array.from(atob(encoded), char => char.charCodeAt(0)).buffer, '')
+      : loader.loadAsync('glb/' + file + '.glb');
+    return await Promise.race([
+      model,
+      new Promise((_, reject) => {
+        timeout = setTimeout(() => reject(new Error('モデルの読み込みがタイムアウトしました')), 5000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function makeGLBCreature(asset, options, color, angry) {
+  const g = new THREE.Group();
+  const model = asset.scene.clone();
+  // GLB の顔は +Z を向いているため、ゲーム内の正面（-Z）に合わせる。
+  model.rotation.y = Math.PI;
+  model.scale.setScalar(options.scale ?? 1);
+  g.add(model);
+
+  // 敵ごとにマテリアルを分け、被弾時の発光を独立させる。
+  const materials = new Map();
+  model.traverse(o => {
+    if (!o.isMesh) return;
+    o.userData.noLine = true;
+    if (!angry) return;
+    const source = o.material;
+    if (!materials.has(source)) {
+      const m = source.clone();
+      if (m.name === options.material + 'Body') m.color.setHex(color);
+      if (m.name === options.material + 'Fin') m.color.setHex(color).multiplyScalar(0.8);
+      if (m.name === options.material + 'Spot') m.color.setHex(color).multiplyScalar(0.65);
+      if (m.emissive) m.userData.baseEmissive = m.emissive.clone();
+      materials.set(source, m);
+    }
+    o.material = materials.get(source);
+  });
+  if (options.gun) addGun(g, ...options.gun, angry);
+  else addOctopusBlaster(g, angry);
+
+  const mixer = new THREE.AnimationMixer(model);
+  const prefix = options.clipPrefix ?? 'Stand';
+  const clips = { idle: prefix + '_Idle', shoot: prefix + '_Shoot', swim: 'Swim_Loop' };
+  const actions = new Map(asset.animations.map(clip => [clip.name, mixer.clipAction(clip)]));
+  let active, previousTime;
+  g.userData.anim = (t, speed = 1, pose = 'idle') => {
+    const next = actions.get(clips[pose]) || actions.get(clips.idle);
+    if (next && next !== active) {
+      if (active) {
+        active.fadeOut(0.15);
+        next.reset().fadeIn(0.15);
+      }
+      active = next.play();
+    }
+    mixer.timeScale = speed;
+    mixer.update(previousTime === undefined ? 0 : t - previousTime);
+    previousTime = t;
+  };
+  return finalize(g);
+}
+
 // ---------- 水鉄砲（プレイヤーのタコが持つ）----------
 const ball = (r, w = 20, h = 14) => new THREE.SphereGeometry(r, w, h);
+
+function addOctopusBlaster(g, angry) {
+  if (angry) {
+    addGun(g, 0.45, 0.4, -0.75, true);
+  } else {
+    const gun = makeBlaster();
+    gun.position.set(0.5, 0.42, -0.7); gun.rotation.y = 0.1; g.add(gun);
+  }
+}
 
 function makeBlaster() {
   const g = new THREE.Group();
@@ -194,7 +290,7 @@ function makeBlaster() {
   return g;
 }
 
-function makeSquid(color, angry) {
+function makeProceduralSquid(color, angry) {
   const g = new THREE.Group(); const m = mat(color);
   const m2 = mat(new THREE.Color(color).multiplyScalar(0.8));
   const mantle = new THREE.Mesh(G('sqMantle', () => new THREE.ConeGeometry(0.5, 1.7, 16)), m);
@@ -219,7 +315,7 @@ function makeSquid(color, angry) {
   return finalize(g);
 }
 
-function makeFish(color, angry) {
+function makeProceduralFish(color, angry) {
   const g = new THREE.Group(); const m = mat(color);
   const belly = mat(new THREE.Color(color).lerp(new THREE.Color(0xffffff), 0.6));
   const body = new THREE.Mesh(G('fishBody', () => new THREE.SphereGeometry(0.6, 18, 14)), m);
@@ -258,7 +354,9 @@ function makePuffer(color, angry) {
 }
 
 function makeCreature(sp, color, angry) {
-  return { octopus: makeOctopus, squid: makeSquid, fish: makeFish, puffer: makePuffer }[sp](color, angry);
+  if (sp === 'puffer') return makePuffer(color, angry);
+  const options = creatureModels[sp], asset = creatureAssets[sp];
+  return asset ? makeGLBCreature(asset, options, color, angry) : options.fallback(color, angry);
 }
 
 function makeOak() {
@@ -466,5 +564,5 @@ function makeItem(type) {
   return finalize(g);
 }
 
-window.WSM = { mat, setFlash, makeOctopus, makeSquid, makeFish, makePuffer, makeCreature, makeOak, makePalm, makeBush, makeRock, makeForestTree, envTime, makeCoral, makeItem, ITEM_COLORS };
+window.WSM = { mat, setFlash, loadCreatures, makePuffer, makeCreature, makeOak, makePalm, makeBush, makeRock, makeForestTree, envTime, makeCoral, makeItem, ITEM_COLORS };
 })();

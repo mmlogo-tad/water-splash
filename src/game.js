@@ -632,7 +632,7 @@ function spawnEnemy(species, opts = {}) {
   const e = {
     kind: 'enemy', species, d, obj, x: opts.x ?? rand(-7, 7), z: opts.z ?? state.camZ - 50, rel: opts.rel ?? rand(-21, -9),
     hp: opts.hp ?? d.hp, radius: d.radius * sc, cd: rand(1.0, 2.2), t: rand(0, 10), tx: rand(-7, 7), retarget: 0,
-    burst: 0, burstCd: 0, beamState: 'idle', beamT: 0, beamDir: new THREE.Vector3(0, 0, 1), beamW: opts.boss ? 1.3 : 0.6,
+    burst: 0, burstCd: 0, shootT: 0, beamState: 'idle', beamT: 0, beamDir: new THREE.Vector3(0, 0, 1), beamW: opts.boss ? 1.3 : 0.6,
     boss: !!opts.boss, score: d.score * (opts.boss ? 25 : 1), flash: 0, inflate: 0, phase: 0, phaseT: 3, scale: sc, seed: rand(0, 9), depth: 0, diveT: 0, diveCd: rand(0.5, 1.5),
   };
   e.maxHp = e.hp; e.obj.position.set(e.x, 0, e.z);
@@ -721,7 +721,9 @@ function updateEnemies(dt) {
     else e.obj.rotation.y = Math.atan2(-e.beamDir.x, -e.beamDir.z);
     updateEnemyDive(e, dt);
     e.obj.position.set(e.x, (waveY(e.x, e.z, state.t) * 0.9 - 0.15 * e.scale) * (1 - e.depth) + (CFG.diveY - 0.3) * e.depth, e.z);
-    e.obj.userData.anim(e.t, 1.5);
+    e.shootT = Math.max(0, e.shootT - dt);
+    const shooting = e.beamState === 'fire' || e.shootT > 0;
+    e.obj.userData.anim(e.t, 1.5, e.depth > 0.3 ? 'swim' : shooting ? 'shoot' : 'idle');
     if (e.flash > 0) { e.flash -= dt; setFlash(e.obj, e.flash > 0 ? 0.9 : 0); }
 
     if (e.z < state.camZ - 32) continue; // 画面に入るまで攻撃しない
@@ -732,10 +734,14 @@ function updateEnemies(dt) {
     switch (e.species) {
       case 'fish':
         if (e.cd <= 0) { e.burst = prog() < 0.3 ? 2 : 3; e.cd = cdr(1.8, 2.6); }
-        if (e.burst > 0 && (e.burstCd -= dt) <= 0) { aimedShots(e.x, e.z, 11, 1, 0, 8, 0xff3355); e.burst--; e.burstCd = 0.14; }
+        if (e.burst > 0 && (e.burstCd -= dt) <= 0) {
+          aimedShots(e.x, e.z, 11, 1, 0, 8, 0xff3355); e.burst--; e.burstCd = 0.14; e.shootT = 0.24;
+        }
         break;
       case 'squid':
-        if (e.cd <= 0) { lobAtPlayer(e.x, e.z, 0.8, 16, 2.4, 0x3a1460); e.cd = cdr(2.6, 3.4); sfx('throw'); }
+        if (e.cd <= 0) {
+          lobAtPlayer(e.x, e.z, 0.8, 16, 2.4, 0x3a1460); e.cd = cdr(2.6, 3.4); e.shootT = 0.32; sfx('throw');
+        }
         break;
       case 'octopus':
         if (e.cd <= 0) startBeam(e);
@@ -1057,7 +1063,6 @@ function updatePlayer(dt) {
   p.obj.rotation.y = lerpAngle(p.obj.rotation.y, Math.atan2(-p.dir.x, -p.dir.z), Math.min(1, dt * 14));
   const surfaceY = waveY(p.x, p.z, state.t) - 0.15;
   p.obj.position.set(p.x, surfaceY * (1 - p.depth) + CFG.diveY * p.depth, p.z);
-  p.obj.userData.anim(state.t, under ? 0.6 : 1.2);
   p.invuln -= dt;
   p.obj.visible = !(p.invuln > 0 && Math.floor(state.t * 20) % 2 === 0);
 
@@ -1084,6 +1089,8 @@ function updatePlayer(dt) {
       sfx(p.weapon === 'beam' ? 'zap' : 'shoot');
     } else tankEmpty(autoFire);
   }
+  const shooting = (canShoot && p.fireCd > 0) || p.megaBeamT > 0;
+  p.obj.userData.anim(state.t, under ? 0.6 : 1.2, under ? 'swim' : shooting ? 'shoot' : 'idle');
   // サブ攻撃：ボム（全キャラ共通）
   if (bombOn && canShoot && p.bombCd <= 0) {
     const w = WEAPONS.bomb;
@@ -1306,7 +1313,7 @@ function frame(dt) {
     showcase.forEach((o, i) => {
       const hov = hoverKey === o.userData.key;
       o.position.set(o.userData.baseX, waveY(o.userData.baseX, state.camZ, state.t) - 0.1 + (hov ? 0.4 : 0), state.camZ - 9);
-      o.rotation.y = hov ? Math.PI * 0.0 + Math.sin(state.t * 3) * 0.3 : state.t * 0.8 + i * 2;
+      o.rotation.y = Math.PI + (hov ? Math.sin(state.t * 3) * 0.3 : state.t * 0.8 + i * 0.3);
       o.scale.setScalar(hov ? 1.6 : 1.3); o.userData.anim(state.t, 1);
     });
   } else {
