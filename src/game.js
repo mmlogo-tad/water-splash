@@ -12,7 +12,7 @@ const lerpAngle = (a, b, t) => { let d = ((b - a + Math.PI) % (Math.PI * 2) + Ma
 const UP = new THREE.Vector3(0, 1, 0);
 
 // ================= 設定（バランス調整はここ） =================
-const CFG = { laneHalf: 8.8, scroll: 4.2, stageLen: 170, stageLength: 850, diveY: -1.5, alertGrace: 2.5, alertRise: 16, alertDecay: 22, relMin: -16, relMax: 3, aimRecenter: 2.5 }; // aimRecenter＝潜っている間に傾き・ジャイロの基準を今の向きへ寄せる速さ（1 秒で約 92%）
+const CFG = { laneHalf: 8.8, scroll: 4.2, stageLen: 85, diveY: -1.5, alertGrace: 2.5, alertRise: 16, alertDecay: 22, relMin: -16, relMax: 3, aimRecenter: 2.5 };
 
 // speed＝水面での速さ / diveSpeed＝潜っているときの速さ / weapon＝メイン武器（キャラ固定）。ボムは全キャラ共通のサブ攻撃
 const CHARS = {
@@ -21,28 +21,47 @@ const CHARS = {
   fish:    { name: 'サカナ', color: 0x4fc3ff, speed: 8.0, diveSpeed: 12.5, tankMax: 90, hp: 90, weapon: 'pistol', special: 'barrier', specialName: 'バブルバリア' },
 };
 const WEAPONS = {
-  rapid:  { name: '連射ピストル', cost: 1.6, rate: 0.055, dmg: 0.9, speed: 26, spread: 0.07, size: 0.12, color: 0xffb08f },
-  pistol: { name: 'ピストル', cost: 2.5, rate: 0.13, dmg: 1.3, speed: 26, spread: 0.03, size: 0.14, color: 0x8fe9ff },
+  rapid:  { name: '水弾連射', cost: 1.6, rate: 0.055, dmg: 0.9, speed: 26, spread: 0.07, size: 0.12, color: 0xffb08f },
+  pistol: { name: '水弾', cost: 2.5, rate: 0.13, dmg: 1.3, speed: 26, spread: 0.03, size: 0.14, color: 0x8fe9ff },
   beam:   { name: 'ビーム', cost: 5, rate: 0.26, dmg: 2.6, speed: 42, len: 2.2, pierce: true, color: 0xb8f6ff }, // 光の線を撃つ。敵を貫通
   bomb:   { name: 'ボム', cost: 16, rate: 0.55, dmg: 9, radius: 3.2, maxDist: 15 },
 };
-// ステージ：進むごとに出てくる敵が増える。trees が空のステージの木は攻撃しない
 const STAGES = [
-  { enemies: ['fish'], trees: [] },
-  { enemies: ['fish'], trees: ['oak'] },
-  { enemies: ['fish', 'squid'], trees: ['oak'] },
-  { enemies: ['fish', 'squid'], trees: ['oak', 'palm'] },
-  { enemies: ['fish', 'squid', 'puffer'], trees: ['oak', 'palm'] },
+  { enemies: ['fish'], cap: 1, wave: 1, gap: 34, fixedLanes: [0, -3, 3] },
+  { enemies: ['fish'], cap: 1, wave: 1, gap: 30, fixedLanes: [-4, 0, 4] },
+  { enemies: ['starfish', 'fish'], cap: 2, wave: 1, gap: 30 },
+  { enemies: ['school', 'fish', 'starfish'], cap: 2, wave: 1, gap: 28 },
+  { enemies: ['puffer', 'fish', 'school'], cap: 2, wave: 1, gap: 28, boss: 'whale' },
+  { enemies: ['squid', 'school', 'starfish'], cap: 3, wave: 2, gap: 28 },
+  { enemies: ['tonbi', 'fish', 'puffer'], cap: 3, wave: 2, gap: 27 },
+  { enemies: ['squid', 'school', 'tonbi'], cap: 3, wave: 2, gap: 26 },
+  { enemies: ['octopus', 'puffer', 'starfish'], cap: 4, wave: 2, gap: 25 },
+  { enemies: ['octopus', 'school', 'tonbi'], cap: 4, wave: 2, gap: 25, boss: 'shark' },
+  { enemies: ['squid', 'puffer', 'tonbi'], cap: 4, wave: 2, gap: 24 },
+  { enemies: ['octopus', 'school', 'starfish'], cap: 5, wave: 2, gap: 24 },
+  { enemies: ['squid', 'puffer', 'school', 'tonbi'], cap: 5, wave: 3, gap: 24 },
+  { enemies: ['octopus', 'squid', 'starfish', 'tonbi'], cap: 6, wave: 3, gap: 23 },
+  { enemies: ['octopus', 'puffer', 'school', 'tonbi'], cap: 6, wave: 3, gap: 23, boss: 'ray' },
 ];
+CFG.stageLength = CFG.stageLen * STAGES.length;
 const ENEMY = {
   fish:    { name: 'サカナ', color: 0xff4d6d, hp: 5, speed: 9, radius: 0.8, score: 100 },
   squid:   { name: 'イカ', color: 0xa070ff, hp: 8, speed: 5, radius: 0.85, score: 150 },
   octopus: { name: 'タコ', color: 0x9b3b8c, hp: 13, speed: 3, radius: 0.95, score: 200 },
   puffer:  { name: 'フグ', color: 0xffc93c, hp: 16, speed: 2.5, radius: 1.0, score: 250 },
+  school: { name: '魚の群れ', color: 0xff8c55, hp: 9, speed: 4.5, radius: 0.9, score: 170 },
+  starfish: { name: 'ヒトデ', color: 0xff8c66, hp: 8, speed: 2.3, radius: 0.8, score: 150 },
+  tonbi: { name: 'トンビ', color: 0xbc936f, hp: 10, speed: 5.5, radius: 0.95, score: 220 },
+};
+const BOSSES = {
+  whale: { name: 'クジラ', color: 0x4ea8e6, hp: 95, speed: 2.6, radius: 0.56, scale: 3.6, score: 2500,
+    phases: ['spread', 'bombs'], shots: 3, bombs: 1, sweep: 2.5 },
+  shark: { name: 'サメ', color: 0x638dd0, hp: 155, speed: 5, radius: 0.57, scale: 3.3, score: 4200,
+    phases: ['spread', 'beam', 'spread', 'summon'], shots: 5, bombs: 0, sweep: 5 },
+  ray: { name: 'エイ', color: 0x8c71dd, hp: 220, speed: 4.1, radius: 0.67, scale: 3.6, score: 6500,
+    phases: ['bombs', 'spread', 'beam', 'summon'], shots: 7, bombs: 3, sweep: 4.5 },
 };
 const SP_GAIN = 0.55;
-// 敵の潜水回避：ステージごとの「弾が近づいたときに潜ってかわす確率」（STAGE 1〜5）。潜っている敵にもボムは当たる
-const ENEMY_DODGE = [0, 0, 0.25, 0.4, 0.55];
 // アイテム：倒した敵・木から落ちる。time＝効果時間（秒）
 const ITEMS = {
   heal:   { weight: 3, amount: 0.35 },   // HP を最大値の 35% 回復
@@ -50,9 +69,9 @@ const ITEMS = {
   speed:  { weight: 2, time: 10, mul: 1.7 }, // 弾の速さ 1.7 倍
   shield: { weight: 1.5, time: 5 },      // バリア
 };
-const ITEM_DROP = { enemy: 0.18, tree: 0.12, boss: 1 };
+const ITEM_DROP = { enemy: 0.18, tree: 0.12 };
 // 難易度カーブ：進行度 0→1 で攻撃間隔が 1.8倍 → 1.0倍 に縮む
-const prog = () => state.bossPhase ? 1 : Math.min(1, state.dist / CFG.stageLength);
+const prog = () => Math.min(1, state.dist / CFG.stageLength);
 const cdr = (a, b) => rand(a, b) * (1.8 - 0.8 * prog());
 
 // ================= Three.js 基本 =================
@@ -255,7 +274,7 @@ for (const s of [-1, 1]) {
 // ================= 状態 =================
 const state = {
   mode: 'title', t: 0, camZ: 0, dist: 0, scroll: 0, score: 0, shake: 0,
-  stage: 0, bossPhase: false, boss: null, nextWave: 0, nextTree: 0, nextDecor: 0, playT: 0, clearT: -1,
+  stage: 0, bossPhase: false, boss: null, waveIndex: 0, nextWave: 0, nextTree: 0, nextDecor: 0, playT: 0, clearT: -1,
 };
 const world = { enemies: [], trees: [], bullets: [], bombs: [], fx: [], decor: [], items: [] };
 let player = null;
@@ -263,7 +282,7 @@ const targets = () => world.enemies.concat(world.trees);
 
 // ================= 入力 =================
 let debugAim = null;
-const keys = {}; const mouse = new THREE.Vector2(0, 0.3); let firing = false, rightBomb = false;
+const keys = {}; const mouse = new THREE.Vector2(0, 0.3); let firing = false, rightBomb = false, bombPressed = false;
 const aim = new THREE.Vector3();
 const raycaster = new THREE.Raycaster(); const aimPlane = new THREE.Plane(UP, -0.5);
 addEventListener('keydown', e => {
@@ -273,13 +292,14 @@ addEventListener('keydown', e => {
   if (menuOpen) return;
   if (state.mode !== 'play') return;
   if (e.code === 'KeyE') trySpecial();
+  if (e.code === 'KeyQ') bombPressed = true;
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
 addEventListener('mousemove', e => { mouse.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1); });
-renderer.domElement.addEventListener('mousedown', e => { initAudio(); if (touchMode) return; if (e.button === 0) firing = true; if (e.button === 2) rightBomb = true; });
+renderer.domElement.addEventListener('mousedown', e => { initAudio(); if (touchMode) return; if (e.button === 0) firing = true; if (e.button === 2) rightBomb = bombPressed = true; });
 addEventListener('mouseup', e => { if (e.button === 0) firing = false; if (e.button === 2) rightBomb = false; });
 addEventListener('contextmenu', e => e.preventDefault());
-addEventListener('blur', () => { firing = false; rightBomb = false; for (const k in keys) keys[k] = false; if (typeof touch !== 'undefined') touch.bomb = false; });
+addEventListener('blur', () => { firing = false; rightBomb = bombPressed = false; for (const k in keys) keys[k] = false; if (typeof touch !== 'undefined') touch.bomb = false; });
 
 // ---------- スマホ：画面のどこでもタッチした所を中心に十字操作。「撃つ」⇔「潜る」は切り替え式
 // （浮いている間は撃ち続け、潜っている間は撃たない）。右下に「ボム」、SP 満タンで「SP」 ----------
@@ -331,7 +351,7 @@ if (touchMode) {
   };
   for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) left.addEventListener(t, endFinger);
   const bb = $('btnBomb');
-  bb.addEventListener('pointerdown', e => { e.preventDefault(); try { bb.setPointerCapture(e.pointerId); } catch {} touch.bomb = true; bb.classList.add('on'); });
+  bb.addEventListener('pointerdown', e => { e.preventDefault(); try { bb.setPointerCapture(e.pointerId); } catch {} touch.bomb = bombPressed = true; bb.classList.add('on'); });
   const up = () => { touch.bomb = false; bb.classList.remove('on'); };
   bb.addEventListener('pointerup', up); bb.addEventListener('pointercancel', up); bb.addEventListener('lostpointercapture', up);
   $('btnSp').addEventListener('pointerdown', e => { e.preventDefault(); trySpecial(); });
@@ -561,6 +581,18 @@ const cylGeo = new THREE.CylinderGeometry(1, 1, 1, 14, 1, true);
 const ringGeos = {};
 const ringGeo = r => ringGeos[r] || (ringGeos[r] = new THREE.RingGeometry(r * 0.86, r, 40));
 const circleGeo = new THREE.CircleGeometry(1, 32);
+const mouthPos = new THREE.Vector3();
+const shotDir = new THREE.Vector3();
+const BOMB_CHARGE = 0.38;
+const MOUTH_OPEN_TIME = 0.45; // GLB の射撃クリップで口が最も大きく開く時刻
+
+function mouthPosition(obj) {
+  return obj.userData.mouth.getWorldPosition(mouthPos);
+}
+
+function bombMouthTime(source, dt) {
+  return source.bombCharge ? MOUTH_OPEN_TIME * clamp(1 + (source.bombCharge.t + dt) / BOMB_CHARGE, 0, 1) : undefined;
+}
 
 function placeBeam(mesh, ox, oy, oz, dir, len, width) {
   mesh.position.set(ox + dir.x * len / 2, oy, oz + dir.z * len / 2);
@@ -616,61 +648,66 @@ function updateDecor() {
 }
 
 function spawnTree() {
-  const allow = STAGES[state.stage].trees;
-  const palm = allow.includes('palm') && Math.random() < 0.35;
+  const palm = state.stage >= 6 && Math.random() < 0.35;
   const side = Math.random() < 0.5 ? -1 : 1;
   const obj = palm ? makePalm() : makeOak(); scene.add(obj);
   const tr = { kind: 'tree', type: palm ? 'palm' : 'oak', obj, x: side * rand(12.2, 13.8), z: state.camZ - 62, y: 0.6,
-    passive: allow.length === 0, hp: palm ? 8 : 11, radius: 1.1, cd: rand(0.5, 1.5), burst: 0, burstCd: 0, flash: 0, score: palm ? 120 : 100, t: rand(0, 9) };
+    hp: palm ? 8 : 11, radius: 1.1, cd: rand(0.5, 1.5), burst: 0, burstCd: 0, flash: 0, score: palm ? 120 : 100, t: rand(0, 9) };
   obj.position.set(tr.x, tr.y, tr.z); world.trees.push(tr);
 }
 
 // ================= 敵 =================
 function spawnEnemy(species, opts = {}) {
-  const d = ENEMY[species]; const sc = opts.scale || 1;
+  const d = ENEMY[species] ?? BOSSES[species];
+  const sc = opts.scale ?? d.scale ?? 1;
   const obj = makeCreature(species, d.color, true); obj.scale.setScalar(sc); scene.add(obj);
   const e = {
     kind: 'enemy', species, d, obj, x: opts.x ?? rand(-7, 7), z: opts.z ?? state.camZ - 50, rel: opts.rel ?? rand(-21, -9),
-    hp: opts.hp ?? d.hp, radius: d.radius * sc, cd: rand(1.0, 2.2), t: rand(0, 10), tx: rand(-7, 7), retarget: 0,
+    hp: opts.hp ?? d.hp, radius: d.radius * sc, cd: opts.fixed ? 2.6 : rand(1.0, 2.2), t: rand(0, 10), tx: rand(-7, 7), retarget: 0,
     burst: 0, burstCd: 0, shootT: 0, beamState: 'idle', beamT: 0, beamDir: new THREE.Vector3(0, 0, 1), beamW: opts.boss ? 1.3 : 0.6,
-    boss: !!opts.boss, score: d.score * (opts.boss ? 25 : 1), flash: 0, inflate: 0, phase: 0, phaseT: 3, scale: sc, seed: rand(0, 9), depth: 0, diveT: 0, diveCd: rand(0.5, 1.5),
+    boss: !!opts.boss, fixed: !!opts.fixed, life: opts.boss ? Infinity : opts.fixed ? 12 : 18,
+    score: d.score, flash: 0, inflate: 0, phase: 0, phaseT: 3, scale: sc, seed: rand(0, 9), depth: 0, diveT: 0, diveCd: rand(0.5, 1.5),
   };
   e.maxHp = e.hp; e.obj.position.set(e.x, 0, e.z);
   world.enemies.push(e); return e;
 }
 function enemyPool() { return STAGES[state.stage].enemies; }
-function spawnBoss() {
-  const sp = pick(['fish', 'squid', 'octopus']);
-  const e = spawnEnemy(sp, { boss: true, scale: 2.6, hp: 260, rel: -15, x: 0, z: state.camZ - 45 });
-  e.radius = 2.3; state.boss = e;
-  $('bossName').textContent = 'ボス：キング' + ENEMY[sp].name;
+function spawnBoss(species) {
+  clearThreats();
+  state.bossPhase = true;
+  state.boss = spawnEnemy(species, { boss: true, rel: -15, x: 0, z: state.camZ - 45 });
+  $('bossName').textContent = 'ボス：' + state.boss.d.name;
   $('bossBar').classList.add('show');
+  banner('BOSS!', 'boss');
 }
 
-function aimedShots(x, z, speed, count, spread, dmg, color, size = 0.2) {
-  const base = Math.atan2(player.x - x, player.z - z);
+function aimedShots(source, speed, count, spread, dmg, color, size = 0.2) {
+  source.obj.userData.anim(source.t, 1.5, 'shoot', MOUTH_OPEN_TIME, true);
+  const origin = mouthPosition(source.obj);
+  const base = Math.atan2(player.x - origin.x, player.z - origin.z);
   for (let i = 0; i < count; i++) {
     const a = base + (count > 1 ? (i / (count - 1) - 0.5) * spread : 0);
-    spawnBullet(x, z, Math.sin(a) * speed, Math.cos(a) * speed, 'enemy', dmg, color, size);
+    spawnBullet(origin, Math.sin(a) * speed, Math.cos(a) * speed, 'enemy', dmg, color, size);
   }
 }
-function ringShots(x, z, n, speed, dmg, color) {
+function ringShots(obj, n, speed, dmg, color) {
+  const origin = mouthPosition(obj);
   const off = Math.random();
-  for (let i = 0; i < n; i++) { const a = (i + off) / n * Math.PI * 2; spawnBullet(x, z, Math.sin(a) * speed, Math.cos(a) * speed, 'enemy', dmg, color, 0.2); }
+  for (let i = 0; i < n; i++) { const a = (i + off) / n * Math.PI * 2; spawnBullet(origin, Math.sin(a) * speed, Math.cos(a) * speed, 'enemy', dmg, color, 0.2); }
 }
-function lobAtPlayer(x, z, y0, dmg, r, color, spreadR = 0) {
-  const d = Math.hypot(player.x - x, player.z - z); const T = 1.0 + d * 0.035;
+function lobAtPlayer(source, dmg, r, color, spreadR = 0) {
+  const d = Math.hypot(player.x - source.x, player.z - source.z); const T = 1.0 + d * 0.035;
   const tx = clamp(player.x + player.vx * T * 0.7 + rand(-spreadR, spreadR), -CFG.laneHalf, CFG.laneHalf);
   const tz = player.z + player.vz * T * 0.9 + rand(-spreadR, spreadR);
-  spawnBomb(x, y0, z, tx, tz, 'enemy', dmg, r, { color, T });
+  spawnBomb(source, tx, tz, 'enemy', dmg, r, { color, T });
 }
 
 function updateEnemyBeam(e, dt) {
   if (!e.beamMesh) { e.beamMesh = makeBeamMesh(0xc040ff, 0.75); }
-  const oy = 0.6, len = 28;
+  const origin = mouthPosition(e.obj), len = 28;
   if (e.beamState === 'charge') {
     e.beamT -= dt;
-    placeBeam(e.beamMesh, e.x, oy, e.z, e.beamDir, len, 0.07 + Math.random() * 0.05);
+    placeBeam(e.beamMesh, origin.x, origin.y, origin.z, e.beamDir, len, 0.07 + Math.random() * 0.05);
     e.beamMesh.material.color.set(0xff2050); e.beamMesh.material.opacity = 0.4 + Math.random() * 0.4;
     if (e.beamT <= 0) { e.beamState = 'fire'; e.beamT = e.boss ? 2.4 : 0.8; }
   } else if (e.beamState === 'fire') {
@@ -680,17 +717,17 @@ function updateEnemyBeam(e, dt) {
       const a = cur + clamp(lerpAngle(cur, want, 1) - cur, -0.55 * dt, 0.55 * dt);
       e.beamDir.set(Math.sin(a), 0, Math.cos(a));
     }
-    placeBeam(e.beamMesh, e.x, oy, e.z, e.beamDir, len, e.beamW * (0.9 + Math.random() * 0.2));
+    placeBeam(e.beamMesh, origin.x, origin.y, origin.z, e.beamDir, len, e.beamW * (0.9 + Math.random() * 0.2));
     e.beamMesh.material.color.set(0x9b30ff); e.beamMesh.material.opacity = 0.75;
     // 当たり判定（潜っていれば回避）
-    const vx = player.x - e.x, vz = player.z - e.z, proj = vx * e.beamDir.x + vz * e.beamDir.z;
+    const vx = player.x - origin.x, vz = player.z - origin.z, proj = vx * e.beamDir.x + vz * e.beamDir.z;
     if (proj > 0 && proj < len) {
       const perp = Math.hypot(vx - e.beamDir.x * proj, vz - e.beamDir.z * proj);
       if (perp < e.beamW + 0.4) {
         if (player.depth < 0.6) damagePlayerDps(30 * dt);
       }
     }
-    if (e.beamT <= 0) { e.beamState = 'idle'; e.beamMesh.visible = false; e.cd = cdr(3.5, 4.8); }
+    if (e.beamT <= 0) { e.beamState = 'idle'; e.beamMesh.visible = false; e.cd = e.boss ? Infinity : cdr(3.5, 4.8); }
   }
 }
 function startBeam(e) {
@@ -702,9 +739,18 @@ function updateEnemies(dt) {
   for (const e of world.enemies) {
     if (e.dead) continue;
     e.t += dt; e.cd -= dt;
-    const tz = state.camZ + e.rel; let spd = e.d.speed;
-    if (e.boss) e.tx = Math.sin(e.t * 0.45) * 5.5;
-    else if (e.species === 'fish') { if ((e.retarget -= dt) <= 0) { e.tx = rand(-7.5, 7.5); e.retarget = rand(0.8, 1.6); } }
+    e.life -= dt;
+    if (e.life <= 0) {
+      e.dead = true;
+      scene.remove(e.obj);
+      if (e.beamMesh) scene.remove(e.beamMesh);
+      continue;
+    }
+    const leaving = e.life < 2.5 && e.beamState === 'idle' && !e.bombCharge;
+    const tz = state.camZ + (leaving ? 11 : e.rel); let spd = e.d.speed;
+    if (e.boss) e.tx = Math.sin(e.t * 0.45) * e.d.sweep;
+    else if (e.fixed) e.tx = e.x;
+    else if (e.species === 'fish' || e.species === 'school') { if ((e.retarget -= dt) <= 0) { e.tx = rand(-7.5, 7.5); e.retarget = rand(0.8, 1.6); } }
     else if (e.species === 'squid') e.tx = clamp(-player.x * 0.6 + Math.sin(e.t * 0.7 + e.seed) * 4, -7.5, 7.5);
     else if (e.species === 'octopus') e.tx = clamp(player.x + Math.sin(e.t * 0.5) * 2, -7.5, 7.5);
     else e.tx = Math.sin(e.t * 0.4 + e.seed) * 6;
@@ -722,25 +768,36 @@ function updateEnemies(dt) {
     updateEnemyDive(e, dt);
     e.obj.position.set(e.x, (waveY(e.x, e.z, state.t) * 0.9 - 0.15 * e.scale) * (1 - e.depth) + (CFG.diveY - 0.3) * e.depth, e.z);
     e.shootT = Math.max(0, e.shootT - dt);
-    const shooting = e.beamState === 'fire' || e.shootT > 0;
-    e.obj.userData.anim(e.t, 1.5, e.depth > 0.3 ? 'swim' : shooting ? 'shoot' : 'idle');
+    const shooting = e.bombCharge || e.beamState === 'fire' || e.shootT > 0;
+    e.obj.userData.anim(e.t, 1.5, e.depth > 0.3 ? 'swim' : shooting ? 'shoot' : 'idle', bombMouthTime(e, dt));
     if (e.flash > 0) { e.flash -= dt; setFlash(e.obj, e.flash > 0 ? 0.9 : 0); }
 
-    if (e.z < state.camZ - 32) continue; // 画面に入るまで攻撃しない
+    if (leaving || e.z < state.camZ - 32) continue;
     if (e.beamState !== 'idle') { updateEnemyBeam(e, dt); continue; }
 
     if (e.boss) { updateBoss(e, dt); continue; }
     if (e.depth > 0.3) continue; // 潜っている間は撃たない
     switch (e.species) {
       case 'fish':
-        if (e.cd <= 0) { e.burst = prog() < 0.3 ? 2 : 3; e.cd = cdr(1.8, 2.6); }
+      case 'school':
+        if (e.cd <= 0) {
+          e.burst = e.fixed ? 1 : e.species === 'school' || state.stage >= 6 ? 3 : 2;
+          e.cd = e.fixed ? 3.8 : cdr(1.8, 2.6);
+        }
         if (e.burst > 0 && (e.burstCd -= dt) <= 0) {
-          aimedShots(e.x, e.z, 11, 1, 0, 8, 0xff3355); e.burst--; e.burstCd = 0.14; e.shootT = 0.24;
+          aimedShots(e, e.fixed ? 8 : 11, 1, 0, e.fixed ? 5 : 8, e.d.color);
+          e.burst--; e.burstCd = 0.18; e.shootT = 0.24;
         }
         break;
       case 'squid':
+      case 'tonbi':
+        if (e.cd <= 0 && e.diveT <= 0) {
+          lobAtPlayer(e, 16, 2.4, e.species === 'tonbi' ? 0x895332 : 0x3a1460); e.cd = cdr(2.6, 3.4);
+        }
+        break;
+      case 'starfish':
         if (e.cd <= 0) {
-          lobAtPlayer(e.x, e.z, 0.8, 16, 2.4, 0x3a1460); e.cd = cdr(2.6, 3.4); e.shootT = 0.32; sfx('throw');
+          aimedShots(e, 8, 3, 0.56, 6, e.d.color); e.cd = cdr(2.8, 3.6);
         }
         break;
       case 'octopus':
@@ -750,7 +807,7 @@ function updateEnemies(dt) {
         if (e.cd <= 0 && e.inflate <= 0) { e.inflate = 0.7; e.cd = cdr(3, 4); }
         if (e.inflate > 0) {
           e.inflate -= dt; e.obj.scale.setScalar(1 + (0.7 - Math.max(0, e.inflate)) * 0.7);
-          if (e.inflate <= 0) { ringShots(e.x, e.z, 10, 6.5, 8, 0xffb020); e.obj.scale.setScalar(1); }
+          if (e.inflate <= 0) { ringShots(e.obj, 10, 6.5, 8, 0xffb020); e.obj.scale.setScalar(1); }
         }
         break;
     }
@@ -765,8 +822,8 @@ function updateEnemyDive(e, dt) {
     else if (Math.random() < dt * 8) burst(e.x + rand(-0.4, 0.4), -0.8, e.z, 1, 0xe0faff, 1.2, 0.09, 0.5);
     return;
   }
-  const chance = ENEMY_DODGE[state.stage];
-  if (!chance || e.boss || e.beamState !== 'idle' || e.inflate > 0 || state.mode !== 'play' || (e.diveCd -= dt) > 0) return;
+  const chance = clamp((state.stage - 3) * 0.04, 0, 0.44);
+  if (!chance || e.boss || e.fixed || e.species === 'tonbi' || e.bombCharge || e.beamState !== 'idle' || e.inflate > 0 || state.mode !== 'play' || (e.diveCd -= dt) > 0) return;
   for (const b of world.bullets) {
     if (b.owner !== 'player') continue;
     const dx = e.x - b.x, dz = e.z - b.z, d = Math.hypot(dx, dz), v = Math.hypot(b.vx, b.vz) || 1;
@@ -779,16 +836,37 @@ function updateEnemyDive(e, dt) {
 
 function updateBoss(e, dt) {
   e.phaseT -= dt;
-  const phases = ['spread', 'bombs', 'beam', 'summon'];
+  const phases = e.d.phases;
   const ph = phases[e.phase % phases.length];
-  if (ph === 'spread' && e.cd <= 0) { aimedShots(e.x, e.z + 1.5, 9, 7, 1.1, 9, 0xff3355, 0.26); e.cd = 0.55; }
-  if (ph === 'bombs' && e.cd <= 0) { for (let i = 0; i < 4; i++) lobAtPlayer(e.x, e.z, 2, 18, 2.8, 0x3a1460, i === 0 ? 0 : 4); e.cd = 99; sfx('throw'); }
-  if (ph === 'beam' && e.cd <= 0) { startBeam(e); e.cd = 99; }
-  if (ph === 'summon' && e.cd <= 0) {
-    for (let i = 0; i < 2; i++) if (world.enemies.length < 6) spawnEnemy(pick(['fish', 'squid']), { x: e.x + (i ? 3 : -3), z: e.z, rel: rand(-12, -6) });
-    e.cd = 99;
+  if (e.cd <= 0) {
+    switch (ph) {
+      case 'spread':
+        aimedShots(e, 9, e.d.shots, 1.1, 9, e.d.color, 0.26);
+        e.cd = e.species === 'whale' ? 1.15 : 0.65;
+        e.shootT = 0.24;
+        break;
+      case 'bombs':
+        for (let i = 0; i < e.d.bombs; i++) lobAtPlayer(e, 18, 2.8, 0x3a1460, i === 0 ? 0 : 4);
+        e.cd = Infinity;
+        break;
+      case 'beam':
+        startBeam(e); e.cd = Infinity;
+        break;
+      case 'summon':
+        for (const side of [-1, 1]) {
+          if (world.enemies.length - 1 < STAGES[state.stage].cap) {
+            spawnEnemy(pick(enemyPool()), { x: e.x + side * 3, z: e.z, rel: rand(-12, -6) });
+          }
+        }
+        e.cd = Infinity;
+        break;
+    }
   }
-  if (e.phaseT <= 0) { e.phase++; e.phaseT = ph === 'beam' ? 4.5 : 3.2; e.cd = 0.4; }
+  if (e.phaseT <= 0) {
+    e.phase++;
+    e.phaseT = phases[e.phase % phases.length] === 'beam' ? 1.3 : 3.2;
+    e.cd = 0.4;
+  }
 }
 
 function updateTrees(dt) {
@@ -799,53 +877,54 @@ function updateTrees(dt) {
     tr.obj.rotation.y = lerpAngle(tr.obj.rotation.y, Math.atan2(-(player.x - tr.x), -(player.z - tr.z)), Math.min(1, dt * 3));
     tr.obj.userData.anim(tr.t);
     if (tr.flash > 0) { tr.flash -= dt; setFlash(tr.obj, tr.flash > 0 ? 0.9 : 0); }
-    if (tr.passive || tr.z < state.camZ - 34 || tr.z > state.camZ + 1) continue;
+    if (tr.z < state.camZ - 34 || tr.z > state.camZ + 1) continue;
     tr.cd -= dt;
-    const mx = tr.x - Math.sign(tr.x) * 1.0;
     if (tr.type === 'oak') {
       if (tr.cd <= 0) { tr.burst = prog() < 0.3 ? 2 : 3; tr.cd = cdr(2.3, 3.3); }
-      if (tr.burst > 0 && (tr.burstCd -= dt) <= 0) { aimedShots(mx, tr.z, 9, 1, 0, 9, 0xff8a3d); tr.burst--; tr.burstCd = 0.16; }
+      if (tr.burst > 0 && (tr.burstCd -= dt) <= 0) { aimedShots(tr, 9, 1, 0, 9, 0xff8a3d); tr.burst--; tr.burstCd = 0.16; }
     } else if (tr.cd <= 0) {
-      lobAtPlayer(tr.x, tr.z, 4.2, 18, 2.6, 0x5a3a1a); tr.cd = cdr(3, 4.2); sfx('throw');
+      lobAtPlayer(tr, 18, 2.6, 0x5a3a1a); tr.cd = cdr(3, 4.2);
     }
   }
 }
 
 // ================= 弾・ボム =================
-function spawnBullet(x, z, vx, vz, owner, dmg, color, size = 0.18) {
+function spawnBullet(origin, vx, vz, owner, dmg, color, size = 0.18) {
   const mesh = new THREE.Mesh(sphereGeo, basic(color, owner === 'player' ? { emissive: 0x2288aa } : { emissive: 0x401000 }));
-  mesh.scale.setScalar(size); scene.add(mesh);
-  const b = { obj: mesh, x, z, vx, vz, owner, dmg, r: size, y: owner === 'player' ? 0.55 : 0.45, life: 4 };
+  mesh.scale.setScalar(size); mesh.position.copy(origin); scene.add(mesh);
+  const b = { obj: mesh, x: origin.x, y: origin.y, z: origin.z, vx, vz, owner, dmg, r: size, life: 4, fresh: true };
   world.bullets.push(b); return b;
 }
 // ビームの弾：細長い光の線が飛んでいき、当たった敵を貫通する
 const boltMat = new THREE.MeshBasicMaterial({ color: 0xb8f6ff, transparent: true, opacity: 0.95, depthWrite: false });
-function spawnBolt(x, z, dir, w) {
+function spawnBolt(origin, dir, w, speed) {
   const g = new THREE.Group();
   const outer = new THREE.Mesh(cylGeo, boltMat); outer.scale.set(0.24, w.len, 0.24);
   const core = new THREE.Mesh(cylGeo, basic(0xffffff, { emissive: 0xffffff })); core.scale.set(0.1, w.len * 0.9, 0.1);
-  g.add(outer, core); g.quaternion.setFromUnitVectors(UP, dir); scene.add(g);
-  world.bullets.push({ obj: g, x, z, vx: dir.x * w.speed, vz: dir.z * w.speed, owner: 'player', dmg: w.dmg, r: 0.35, y: 0.6, life: 0.6, pierce: new Set() });
+  g.add(outer, core); g.quaternion.setFromUnitVectors(UP, dir);
+  g.position.copy(origin).addScaledVector(dir, w.len / 2); scene.add(g);
+  world.bullets.push({ obj: g, x: g.position.x, y: origin.y, z: g.position.z, vx: dir.x * speed, vz: dir.z * speed, owner: 'player', dmg: w.dmg, r: 0.35, life: 0.6, pierce: new Set(), fresh: true });
 }
 
 function updateBullets(dt) {
   const tg = targets();
   for (const b of world.bullets) {
+    if (b.fresh && !b.dead) { b.fresh = false; continue; } // 発射したフレームは口元から描く
     b.x += b.vx * dt; b.z += b.vz * dt; b.life -= dt;
-    b.obj.position.set(b.x, b.y + waveY(b.x, b.z, state.t) * 0.3, b.z);
+    b.obj.position.set(b.x, b.y, b.z);
     if (b.owner === 'player') {
       for (const t of tg) {
         if (t.dead) continue;
         if (b.pierce && b.pierce.has(t)) continue;
         if (t.depth > 0.5) continue; // 潜った敵には弾が当たらない（ボムは当たる）
         if ((t.x - b.x) ** 2 + (t.z - b.z) ** 2 < (t.radius + b.r) ** 2) {
-          damageTarget(t, b.dmg); burst(b.x, 0.5, b.z, 4, 0xbff0ff, 2.5, 0.08, 0.4); sfx('hit');
+          damageTarget(t, b.dmg); burst(b.x, b.y, b.z, 4, 0xbff0ff, 2.5, 0.08, 0.4); sfx('hit');
           if (b.pierce) b.pierce.add(t); else { b.dead = true; break; }
         }
       }
     } else {
       const d = Math.hypot(player.x - b.x, player.z - b.z);
-      if (player.barrierT > 0 && d < 1.9) { b.dead = true; burst(b.x, 0.5, b.z, 4, 0x9fe8ff, 2, 0.08, 0.3); }
+      if (player.barrierT > 0 && d < 1.9) { b.dead = true; burst(b.x, b.y, b.z, 4, 0x9fe8ff, 2, 0.08, 0.3); }
       else if (d < 0.6 + b.r && player.depth < 0.55 && state.mode === 'play') { damagePlayer(b.dmg); b.dead = true; }
     }
     if (b.life <= 0 || b.z > state.camZ + 14 || b.z < state.camZ - 75 || Math.abs(b.x) > 16) b.dead = true;
@@ -854,23 +933,56 @@ function updateBullets(dt) {
   world.bullets = world.bullets.filter(b => !b.dead);
 }
 
-function spawnBomb(fx, fy, fz, tx, tz, owner, dmg, radius, opts = {}) {
-  const dist = Math.hypot(tx - fx, tz - fz);
-  const T = opts.T ?? 0.6 + dist * 0.04, h = opts.h ?? 2.5 + dist * 0.25, size = opts.size ?? 0.3;
+function spawnBomb(source, tx, tz, owner, dmg, radius, opts = {}) {
+  const size = source.boss ? 0.58 : 0.42;
   const color = opts.color ?? (owner === 'player' ? 0x7fe3ff : 0x3a1460);
-  const mesh = new THREE.Mesh(sphereGeo, basic(color, owner === 'player' ? { emissive: 0x1a6680 } : {}));
-  mesh.scale.setScalar(size); scene.add(mesh);
+  const mesh = new THREE.Mesh(sphereGeo, basic(color, owner === 'player' ? { emissive: 0x1a6680, roughness: 0.16 } : { roughness: 0.16 }));
+  mesh.scale.setScalar(0.05); scene.add(mesh);
   const mColor = owner === 'player' ? 0x40e0ff : 0xff2a4a;
   const marker = new THREE.Group();
   const ring = new THREE.Mesh(ringGeo(radius), new THREE.MeshBasicMaterial({ color: mColor, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthTest: false }));
   const fill = new THREE.Mesh(circleGeo, new THREE.MeshBasicMaterial({ color: mColor, transparent: true, opacity: 0.15, side: THREE.DoubleSide, depthTest: false }));
+  fill.scale.setScalar(0);
   ring.renderOrder = fill.renderOrder = 10; marker.add(ring, fill);
   marker.rotation.x = -Math.PI / 2; marker.position.set(tx, 0.3, tz); scene.add(marker);
-  world.bombs.push({ obj: mesh, marker, fill, fx, fy, fz, tx, tz, T, h, t: 0, owner, dmg, radius, mega: !!opts.mega });
+  const bomb = { obj: mesh, marker, fill, source, size, tx, tz, T: opts.T, t: -BOMB_CHARGE, owner, dmg, radius };
+  source.bombCharge = bomb;
+  world.bombs.push(bomb);
+}
+
+function growBomb(b, dt) {
+  const source = b.source;
+  if (source.dead || state.mode !== 'play') {
+    if (source.bombCharge === b) source.bombCharge = null;
+    b.dead = true; scene.remove(b.obj, b.marker);
+    return;
+  }
+
+  b.t = Math.min(0, b.t + dt);
+  const k = 1 + b.t / BOMB_CHARGE;
+  const size = 0.05 + (b.size - 0.05) * k * (2 - k);
+  const yaw = source.obj.rotation.y;
+  b.obj.scale.setScalar(size);
+  b.obj.position.copy(mouthPosition(source.obj));
+  b.obj.position.x -= Math.sin(yaw) * size * 0.85;
+  b.obj.position.z -= Math.cos(yaw) * size * 0.85;
+  if (b.t < 0) return;
+
+  ({ x: b.fx, y: b.fy, z: b.fz } = b.obj.position);
+  const dist = Math.hypot(b.tx - b.fx, b.tz - b.fz);
+  b.T ??= 0.6 + dist * 0.04;
+  b.h = 2.5 + dist * 0.25;
+  b.source = null;
+  if (source.bombCharge === b) {
+    source.bombCharge = null;
+    burst(b.fx, b.fy, b.fz, 5, b.owner === 'player' ? 0xbff0ff : 0x9967bf, 2.1, 0.065, 0.3);
+    sfx('throw');
+  }
 }
 
 function updateBombs(dt) {
   for (const b of world.bombs) {
+    if (b.source) { growBomb(b, dt); continue; }
     b.t += dt; const k = Math.min(1, b.t / b.T);
     b.obj.position.set(b.fx + (b.tx - b.fx) * k, b.fy * (1 - k) + 4 * b.h * k * (1 - k), b.fz + (b.tz - b.fz) * k);
     b.obj.rotation.x += dt * 8;
@@ -883,7 +995,7 @@ function updateBombs(dt) {
 
 function explode(b) {
   explosionFx(b.tx, b.tz, b.radius, b.owner === 'player' ? 0x9fefff : 0x7a40b0);
-  state.shake = Math.max(state.shake, b.mega ? 1 : 0.25 + b.radius * 0.06); sfx('boom');
+  state.shake = Math.max(state.shake, 0.25 + b.radius * 0.06); sfx('boom');
   if (b.owner === 'enemy') {
     if (state.mode !== 'play') return;
     if (Math.hypot(player.x - b.tx, player.z - b.tz) < b.radius + 0.35 && player.barrierT <= 0) {
@@ -908,17 +1020,21 @@ function killTarget(t) {
   if (state.mode === 'play' && player.specialT <= 0) player.sp = Math.min(100, player.sp + 5);
   if (t.kind === 'tree') { burst(t.x, 2.5, t.z, 18, 0x3fae4a, 5, 0.2, 1); burst(t.x, 1, t.z, 8, 0x7a4b2a, 4, 0.18, 0.8); }
   else { explosionFx(t.x, t.z, t.boss ? 6 : 1.6, 0xffffff); burst(t.x, 0.8, t.z, t.boss ? 40 : 12, t.d.color, t.boss ? 9 : 5, 0.16, 1); }
-  if (t.boss) { state.shake = 1.2; state.clearT = 1.8; $('bossBar').classList.remove('show'); }
-  if (state.mode === 'play' && Math.random() < ITEM_DROP[t.boss ? 'boss' : t.kind]) spawnItem(t.kind === 'tree' ? t.x - Math.sign(t.x) * 3.5 : t.x, t.z);
+  if (t.boss) {
+    state.shake = 1.2; state.clearT = 1.8; $('bossBar').classList.remove('show');
+    if (state.stage < STAGES.length - 1) spawnItem(t.x, t.z, 'heal');
+  } else if (state.mode === 'play' && Math.random() < ITEM_DROP[t.kind]) {
+    spawnItem(t.kind === 'tree' ? t.x - Math.sign(t.x) * 3.5 : t.x, t.z);
+  }
 }
 function damagePlayer(dmg, ignoreInvuln = false) {
-  if (state.mode !== 'play' || player.barrierT > 0 || (player.invuln > 0 && !ignoreInvuln)) return;
+  if (state.mode !== 'play' || state.clearT > 0 || player.barrierT > 0 || (player.invuln > 0 && !ignoreInvuln)) return;
   player.hp -= dmg; player.invuln = 0.6; state.shake = Math.max(state.shake, 0.35);
   flashHurt(); sfx('hurt'); burst(player.x, 0.6, player.z, 8, 0xff6b6b, 3, 0.12, 0.5);
   if (player.hp <= 0) gameOver();
 }
 function damagePlayerDps(amount) {
-  if (state.mode !== 'play' || player.barrierT > 0) return;
+  if (state.mode !== 'play' || state.clearT > 0 || player.barrierT > 0) return;
   player.hp -= amount; if (Math.random() < 0.2) flashHurt();
   if (player.hp <= 0) gameOver();
 }
@@ -933,7 +1049,7 @@ function createPlayer(type) {
   bubble.visible = false; scene.add(bubble);
   const reticle = makeReticle();
   return { type, c, obj, beam, core, bubble, reticle, aimDist: 10, lockOn: null, x: 0, z: state.camZ - 1, vx: 0, vz: 0, depth: 0, hp: c.hp, tank: c.tankMax, alert: 0, underT: 0,
-    sp: 0, weapon: c.weapon, fireCd: 0, bombCd: 0, invuln: 0, megaBeamT: 0, barrierT: 0, rushT: 0, rushCd: 0, rushA: 0, doubleT: 0, speedT: 0, healFx: 0, specialT: 0, dir: new THREE.Vector3(0, 0, -1), wasUnder: false, bubbleT: 0 };
+    sp: 0, weapon: c.weapon, fireCd: 0, shootT: 0, bombCd: 0, invuln: 0, megaBeamT: 0, barrierT: 0, rushT: 0, rushCd: 0, rushA: 0, doubleT: 0, speedT: 0, healFx: 0, specialT: 0, dir: new THREE.Vector3(0, 0, -1), wasUnder: false, bubbleT: 0 };
 }
 
 // 的のような四角い照準（四隅のカギ＋中心の点）。水面に寝かせて表示
@@ -1005,8 +1121,9 @@ function updatePlayer(dt) {
   // スマホ：「撃つ」の状態（浮いている間）はずっと撃つ
   const autoFire = touchMode && !pad.active && !touch.diveOn;
   const fireOn = firing || autoFire || pad.fire;
-  const bombOn = rightBomb || keys.KeyQ || touch.bomb || pad.bomb;
-  p.depth += ((wantDive ? 1 : 0) - p.depth) * Math.min(1, dt * 7);
+  const bombOn = bombPressed || rightBomb || keys.KeyQ || touch.bomb || pad.bomb;
+  bombPressed = false;
+  p.depth += ((wantDive && !p.bombCharge ? 1 : 0) - p.depth) * Math.min(1, dt * 7);
   const under = p.depth > 0.6;
   const spd = (under ? c.diveSpeed : c.speed) * (p.megaBeamT > 0 ? 0.45 : 1);
   p.x = clamp(p.x + mx / len * spd * dt, -CFG.laneHalf, CFG.laneHalf);
@@ -1020,7 +1137,8 @@ function updatePlayer(dt) {
   } else { p.underT = 0; p.alert = Math.max(0, p.alert - CFG.alertDecay * dt); }
   if (p.alert >= 100) {
     p.alert = 45;
-    if (world.enemies.length < 9) spawnEnemy(pick(enemyPool()), { rel: rand(-14, -8) });
+    const stage = STAGES[state.stage];
+    if (!state.bossPhase && world.enemies.length < stage.cap) spawnStageEnemy(stage);
     sfx('charge');
   }
   if (under) {
@@ -1068,43 +1186,47 @@ function updatePlayer(dt) {
 
   // 射撃
   p.fireCd -= dt; p.bombCd -= dt;
+  p.shootT = Math.max(0, p.shootT - dt);
   const canShoot = p.depth < 0.3;
   let beamOn = false;
-  const ox = p.x + p.dir.x * 0.9, oz = p.z + p.dir.z * 0.9;
-  // メイン武器（キャラごとに固定）
-  if (fireOn && canShoot && p.fireCd <= 0) {
-    const w = WEAPONS[p.weapon];
-    if (p.tank >= w.cost) {
-      p.tank -= w.cost; p.fireCd = w.rate; flashSlot('wMain');
-      const sm = p.speedT > 0 ? ITEMS.speed.mul : 1;
-      const offs = p.doubleT > 0 ? [-0.32, 0.32] : [0]; // 2 連：左右に並べて撃つ
-      for (const o of offs) {
-        const sx = ox - p.dir.z * o, sz = oz + p.dir.x * o;
-        if (p.weapon === 'beam') spawnBolt(sx + p.dir.x * w.len / 2, sz + p.dir.z * w.len / 2, p.dir, { ...w, speed: w.speed * sm });
-        else {
-          const a = Math.atan2(p.dir.x, p.dir.z) + rand(-w.spread, w.spread);
-          spawnBullet(sx, sz, Math.sin(a) * w.speed * sm, Math.cos(a) * w.speed * sm, 'player', w.dmg, w.color, w.size);
-        }
-      }
-      sfx(p.weapon === 'beam' ? 'zap' : 'shoot');
-    } else tankEmpty(autoFire);
-  }
-  const shooting = (canShoot && p.fireCd > 0) || p.megaBeamT > 0;
-  p.obj.userData.anim(state.t, under ? 0.6 : 1.2, under ? 'swim' : shooting ? 'shoot' : 'idle');
-  // サブ攻撃：ボム（全キャラ共通）
-  if (bombOn && canShoot && p.bombCd <= 0) {
+  // サブ攻撃：口元でボムを膨らませ、向けた地点へ吐き出す。
+  if (bombOn && canShoot && !wantDive && !p.bombCharge && p.bombCd <= 0) {
     const w = WEAPONS.bomb;
     if (p.tank >= w.cost) {
       p.tank -= w.cost; p.bombCd = w.rate; flashSlot('wBomb');
-      const d = Math.hypot(ax, az) || 1, md = clamp(d, 2, w.maxDist);
-      spawnBomb(p.x, 0.8, p.z, p.x + ax / d * md, p.z + az / d * md, 'player', w.dmg, w.radius); sfx('throw');
+      const d = Math.hypot(ax, az), md = clamp(d, 2, w.maxDist);
+      spawnBomb(p, p.x + p.dir.x * md, p.z + p.dir.z * md, 'player', w.dmg, w.radius);
     } else tankEmpty();
   }
+  const w = WEAPONS[p.weapon];
+  const trigger = fireOn && canShoot && !p.bombCharge && p.fireCd <= 0;
+  const fire = trigger && p.tank >= w.cost;
+  if (fire) p.shootT = Math.max(w.rate, 0.15);
+  const shooting = p.bombCharge || (canShoot && p.shootT > 0) || p.megaBeamT > 0 || p.rushT > 0;
+  p.obj.userData.anim(state.t, under ? 0.6 : 1.2, under ? 'swim' : shooting ? 'shoot' : 'idle',
+    fire ? MOUTH_OPEN_TIME : bombMouthTime(p, dt), fire);
+  const origin = mouthPosition(p.obj);
+  if (fire) {
+    p.tank -= w.cost; p.fireCd = w.rate; flashSlot('wMain');
+    const speed = w.speed * (p.speedT > 0 ? ITEMS.speed.mul : 1);
+    const angles = p.doubleT > 0 ? [-0.08, 0.08] : [0];
+    const yaw = Math.atan2(p.dir.x, p.dir.z);
+    for (const angle of angles) {
+      if (p.weapon === 'beam') {
+        shotDir.set(Math.sin(yaw + angle), 0, Math.cos(yaw + angle));
+        spawnBolt(origin, shotDir, w, speed);
+      } else {
+        const a = yaw + angle + rand(-w.spread, w.spread);
+        spawnBullet(origin, Math.sin(a) * speed, Math.cos(a) * speed, 'player', w.dmg, w.color, w.size);
+      }
+    }
+    sfx(p.weapon === 'beam' ? 'zap' : 'shoot');
+  } else if (trigger) tankEmpty(autoFire);
   // スペシャル：タコ足ラッシュ（8 方向に弾をばらまきながら回転）
   if (p.rushT > 0) {
     p.rushT -= dt;
     if ((p.rushCd -= dt) <= 0) {
-      for (let i = 0; i < 8; i++) { const a = p.rushA + i * Math.PI / 4; spawnBullet(p.x, p.z, Math.sin(a) * 22, Math.cos(a) * 22, 'player', 1.6, 0xff9a7a, 0.16); }
+      for (let i = 0; i < 8; i++) { const a = p.rushA + i * Math.PI / 4; spawnBullet(origin, Math.sin(a) * 22, Math.cos(a) * 22, 'player', 1.6, 0xff9a7a, 0.16); }
       p.rushA += 0.2; p.rushCd = 0.09; sfx('shoot');
     }
   }
@@ -1120,14 +1242,15 @@ function updatePlayer(dt) {
   // スペシャル：メガビーム
   if (p.megaBeamT > 0) {
     p.megaBeamT -= dt; beamOn = true;
+    const { x: ox, y: oy, z: oz } = origin;
     const r = beamHit(ox, oz, p.dir, 32, 1.7, true);
     r.hits.forEach(h => damageTarget(h.t, 42 * dt));
     for (const b of world.bullets) if (b.owner === 'enemy') {
       const vx = b.x - ox, vz = b.z - oz, pr = vx * p.dir.x + vz * p.dir.z;
       if (pr > 0 && Math.hypot(vx - p.dir.x * pr, vz - p.dir.z * pr) < 1.8) { b.dead = true; scene.remove(b.obj); }
     }
-    placeBeam(p.beam, ox, 0.7, oz, p.dir, 32, 1.4 + Math.random() * 0.2);
-    placeBeam(p.core, ox, 0.7, oz, p.dir, 32, 0.6);
+    placeBeam(p.beam, ox, oy, oz, p.dir, 32, 1.4 + Math.random() * 0.2);
+    placeBeam(p.core, ox, oy, oz, p.dir, 32, 0.6);
     state.shake = Math.max(state.shake, 0.12);
   }
   if (!beamOn) { p.beam.visible = false; p.core.visible = false; }
@@ -1211,35 +1334,66 @@ function buildShowcase() {
     o.scale.setScalar(1.3); scene.add(o); showcase.push(o);
   });
 }
-function clearWorld() {
-  for (const list of ['enemies', 'trees', 'bullets', 'bombs', 'items']) {
+function clearThreats() {
+  for (const list of ['enemies', 'trees', 'bullets', 'bombs']) {
     for (const e of world[list]) { scene.remove(e.obj); if (e.marker) scene.remove(e.marker); if (e.beamMesh) scene.remove(e.beamMesh); }
     world[list] = [];
   }
+  if (player?.bombCharge) {
+    player.tank = Math.min(player.c.tankMax, player.tank + WEAPONS.bomb.cost);
+    player.bombCharge = null;
+  }
+}
+
+function clearWorld() {
+  clearThreats();
+  for (const item of world.items) scene.remove(item.obj);
+  world.items = [];
   if (player) { scene.remove(player.obj, player.beam, player.core, player.bubble); if (player.reticle) scene.remove(player.reticle); player = null; }
+}
+
+function enterStage(index) {
+  Object.assign(state, { stage: index, waveIndex: 0, nextWave: state.dist + (index === 0 ? 12 : 14), nextTree: state.dist + 25 });
+  $('progress').dataset.stage = (index + 1) + ' / ' + STAGES.length;
+  banner('STAGE ' + (index + 1));
+}
+
+function spawnStageEnemy(stage) {
+  const lanes = stage.fixedLanes;
+  const waveIndex = state.waveIndex++;
+  if (lanes) {
+    const x = lanes[waveIndex % lanes.length];
+    spawnEnemy(stage.enemies[0], { x, z: state.camZ - 38, rel: -12, fixed: true });
+  } else {
+    spawnEnemy(waveIndex === 0 ? stage.enemies[0] : pick(stage.enemies));
+  }
 }
 
 function startGame(type) {
   if (touchMode) { enableTilt(); checkTilt(); }
   tiltBase = null; aimAngle = 0; hidPad.yaw = 0; touch.diveOn = false; if (touchMode) showLatch();
+  bombPressed = false;
   initAudio(); clearWorld();
   showcase.forEach(o => scene.remove(o)); showcase.length = 0;
   player = createPlayer(type); $('wMainName').textContent = WEAPONS[CHARS[type].weapon].name;
-  Object.assign(state, { mode: 'play', dist: 0, stage: 0, scroll: CFG.scroll, score: 0, bossPhase: false, boss: null, nextWave: 40, nextTree: 22, playT: 0, clearT: -1 });
+  Object.assign(state, { mode: 'play', dist: 0, scroll: CFG.scroll, score: 0, bossPhase: false, boss: null, playT: 0, clearT: -1 });
   $('title').classList.add('hide'); $('result').classList.remove('show'); $('hud').classList.add('show'); document.body.classList.add('playing');
+  $('bossBar').classList.remove('show');
   $('charName').textContent = CHARS[type].name;
-  banner('STAGE 1');
+  enterStage(0);
 }
 function gameOver() {
   if (state.mode !== 'play') return;
   state.mode = 'result'; player.hp = 0; sfx('boom');
   explosionFx(player.x, player.z, 2, 0xffffff); player.obj.visible = false;
-  setTimeout(() => showResult(false), 1200);
+  const fallen = player;
+  setTimeout(() => { if (state.mode === 'result' && player === fallen) showResult(false); }, 1200);
 }
 function stageClear() {
   state.mode = 'result'; banner('STAGE CLEAR!', 'special');
   state.score += Math.floor(player.hp) * 50;
-  setTimeout(() => showResult(true), 1600);
+  const winner = player;
+  setTimeout(() => { if (state.mode === 'result' && player === winner) showResult(true); }, 1600);
 }
 function showResult(win) {
   $('resultTitle').textContent = win ? 'STAGE CLEAR!' : 'GAME OVER';
@@ -1255,24 +1409,35 @@ function toTitle() {
 
 function update(dt) {
   state.playT += dt;
+  if (state.clearT > 0) {
+    if (state.boss) { clearThreats(); state.boss = null; }
+    state.clearT -= dt;
+    if (state.clearT <= 0) {
+      if (state.stage === STAGES.length - 1) { stageClear(); return; }
+      state.bossPhase = false;
+      enterStage(state.stage + 1);
+    }
+  }
   const target = state.bossPhase ? 0 : CFG.scroll;
   state.scroll += (target - state.scroll) * Math.min(1, dt * 1.5);
-  state.camZ -= state.scroll * dt; state.dist += state.scroll * dt;
-  const prog = Math.min(1, state.dist / CFG.stageLength);
+  state.camZ -= state.scroll * dt;
   if (!state.bossPhase) {
-    const st = Math.min(STAGES.length - 1, Math.floor(state.dist / CFG.stageLen));
-    if (st !== state.stage) { state.stage = st; banner('STAGE ' + (st + 1)); }
-    if (state.dist >= state.nextTree) { spawnTree(); state.nextTree += rand(13, 17) - prog * 8; }
-    if (state.dist >= state.nextWave) {
-      // 序盤は 1 体ずつ・同時 2 体まで、終盤は最大 3 体ずつ・同時 8 体まで
-      const n = prog < 0.25 ? 1 : 1 + Math.floor(Math.random() * (1 + prog * 2.5));
-      const cap = 2 + Math.floor(prog * 6);
-      for (let i = 0; i < n; i++) if (world.enemies.length < cap) spawnEnemy(pick(enemyPool()));
-      state.nextWave += rand(36, 44) - prog * 20;
+    const end = (state.stage + 1) * CFG.stageLen;
+    state.dist = Math.min(end, state.dist + state.scroll * dt);
+    if (state.dist === end) {
+      const boss = STAGES[state.stage].boss;
+      if (boss) spawnBoss(boss);
+      else enterStage(state.stage + 1);
+    } else {
+      const stage = STAGES[state.stage];
+      if (state.stage >= 3 && state.dist >= state.nextTree) { spawnTree(); state.nextTree += rand(17, 23) - prog() * 7; }
+      if (state.dist >= state.nextWave) {
+        const count = Math.min(stage.wave, stage.cap - world.enemies.length);
+        for (let i = 0; i < count; i++) spawnStageEnemy(stage);
+        state.nextWave += count > 0 ? stage.gap : 6;
+      }
     }
-    if (state.dist >= CFG.stageLength) { state.bossPhase = true; spawnBoss(); banner('BOSS!', 'boss'); }
   }
-  if (state.clearT > 0 && (state.clearT -= dt) <= 0) stageClear();
   updatePlayer(dt); updateEnemies(dt); updateTrees(dt);
   world.enemies = world.enemies.filter(e => !e.dead); world.trees = world.trees.filter(t => !t.dead);
 }
@@ -1351,7 +1516,7 @@ $('toTitle').onclick = toTitle;
 let menuOpen = false;
 function openMenu() {
   menuOpen = true; $('menu').classList.add('show');
-  firing = false; rightBomb = false; for (const k in keys) keys[k] = false;
+  firing = false; rightBomb = bombPressed = false; for (const k in keys) keys[k] = false;
   touch.bomb = false; touch.id = null; $('stick').classList.remove('show');
 }
 function closeMenu() { menuOpen = false; $('menu').classList.remove('show'); }

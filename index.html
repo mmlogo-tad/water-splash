@@ -45,7 +45,7 @@
 
   #progress { position: absolute; top: 18px; left: 50%; transform: translateX(-50%); width: min(40vw, 420px); height: 10px; background: rgba(255,255,255,.25); border-radius: 5px; }
   #progFill { height: 100%; background: linear-gradient(90deg,#7fe3ff,#fff); border-radius: 5px; width: 0; }
-  #progress::after { content: 'BOSS'; position: absolute; right: -44px; top: -4px; font-size: 12px; font-weight: 900; color: #ff6b81; }
+  #progress::after { content: attr(data-stage); position: absolute; top: 12px; left: 0; width: 100%; text-align: center; font-size: 11px; font-weight: 900; }
   #score { position: absolute; top: 12px; right: 18px; font-size: 26px; font-weight: 900; letter-spacing: 2px; font-variant-numeric: tabular-nums; }
 
   #weapons { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; gap: 10px; }
@@ -121,8 +121,11 @@
     .panel { width: 190px; padding: 7px 9px; top: 8px; left: 8px; }
     .panel .who { font-size: 13px; margin-bottom: 3px; }
     #score { font-size: 18px; top: 8px; right: 10px; }
-    #progress { top: 14px; width: 22vw; left: 44%; }
-    #bossBar { top: 30px; width: 60vw; }
+    #progress { top: 34px; left: auto; right: 60px; width: clamp(48px, calc(100vw - 270px), 130px); height: 6px; transform: none; }
+    #progress::after { top: 7px; }
+    #bossBar { top: 87px; left: auto; right: 57px; width: clamp(58px, calc(100vw - 263px), 135px); transform: none; }
+    #bossName { font-size: 11px; white-space: nowrap; }
+    #bossBar .bar { height: 10px; }
     #banner { font-size: 30px; }
     #cards { gap: 8px; }
     .card { width: 30vw; max-width: 210px; padding: 9px 9px; }
@@ -198,7 +201,7 @@
   <div id="bossBar"><span id="bossName"></span><div class="bar"><div id="bossFill"></div></div></div>
   <div id="score">0000000</div>
   <div id="weapons">
-    <div class="wslot" id="wMain"><b id="wMainName">ピストル</b></div>
+    <div class="wslot" id="wMain"><b id="wMainName">水弾</b></div>
     <div class="wslot" id="wBomb"><b>ボム</b></div>
   </div>
 </div>
@@ -273,8 +276,8 @@
       <li>山なりのボムは赤い円に落ちて爆発する。潜っていても当たるので円から出る</li>
       <li>ずっと潜っていられるが、潜りっぱなしだと敵が集まってくる</li>
       <li>敵を撃つと SP が溜まり、満タンでスペシャルが使える。スペシャル中はバリアで攻撃を受けないが、SP は溜まらない</li>
-      <li>撃てる武器はキャラで決まっている。ボムはどのキャラも使える</li>
-      <li>STAGE 3 からは、弾に気づいた敵が潜ってかわすことがある。潜った敵にはボムが当たる</li>
+      <li>口から出る弾はキャラごとに違う。ボムはどのキャラも口元で膨らませ、照準へ吐き出せる</li>
+      <li>ステージ5からは、弾に気づいた敵が潜ってかわすことがある。潜った敵にはボムが当たる</li>
     </ul>
     <h3>アイテム</h3>
     <ul>
@@ -292,7 +295,7 @@
     </ul>
     <h3>ステージ</h3>
     <ul>
-      <li>STAGE 1 は赤いサカナだけ。STAGE 2 から森の木が弾を撃つ。STAGE 3 でボムを投げるイカ、STAGE 4 で森からもボム、STAGE 5 でフグが出てくる。最後にボス</li>
+      <li>全15ステージ。最初は赤いサカナが1体ずつ現れる。ステージ5でクジラ、10でサメ、15でエイが待ち受ける</li>
     </ul>
     <div class="mbtns hidrow"><button id="hidBtn">ジャイロ（Proコン）</button></div>
     <div class="sensrow"><span>ジャイロ感度</span><input type="range" id="gyroSens" min="0.5" max="3" step="0.1"><b id="gyroSensTxt">×1.0</b></div>
@@ -301,6 +304,6 @@
 </div>
 
 <div id="loadErr"></div>
-<script src="src/boot.js?v=12"></script>
+<script src="src/boot.js?v=14"></script>
 </body>
 </html>

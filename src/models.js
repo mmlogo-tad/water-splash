@@ -99,12 +99,10 @@ function addEyes(g, y, z, spread, r, angry, o = {}) {
 // 輪郭の点は上から下へ書く（面の表が外を向くよう、ここで下から上へ並べ直す）
 const smoothLathe = (pts, n, seg) => new THREE.LatheGeometry(new THREE.SplineCurve(pts.map(([x, y]) => new THREE.Vector2(x, y))).getPoints(n).reverse(), seg);
 
-function addGun(g, x, y, z, enemy) {
-  const m = mat(enemy ? 0x333344 : 0xffd23f, { roughness: 0.35 });
-  const barrel = new THREE.Mesh(G('gun', () => new THREE.CylinderGeometry(0.09, 0.12, 0.6, 10)), m);
-  barrel.rotation.x = Math.PI / 2; barrel.position.set(x, y, z); g.add(barrel);
-  const tank = new THREE.Mesh(G('gunTank', () => new THREE.SphereGeometry(0.17, 10, 8)), mat(enemy ? 0x7a2040 : 0x4fd8ff));
-  tank.position.set(x, y + 0.12, z + 0.3); g.add(tank);
+function addMouth(g, y, z) {
+  const mouth = new THREE.Mesh(G('roundMouth', () => new THREE.SphereGeometry(0.11, 16, 10)), toon(0x4a1020));
+  mouth.position.set(0, y, z); mouth.scale.z = 0.35; mouth.userData.noLine = true;
+  g.add(mouth); g.userData.mouth = mouth;
 }
 
 // タコ：頭から足の付け根までを 1 つのなめらかな体にし、足は根元が太く先が細いチューブを毎フレーム曲げて動かす
@@ -172,11 +170,11 @@ function makeProceduralOctopus(color, angry) {
   const mouth = new THREE.Group(); mouth.position.set(0, 0.17, -0.56); mouth.rotation.x = -0.35; headPiv.add(mouth);
   const lip = new THREE.Mesh(G('octoMouth', () => new THREE.SphereGeometry(0.2, 28, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2)), toon(0x4a1020, { gloss: 0.3 }));
   lip.scale.set(angry ? 1.0 : 1.2, angry ? 0.5 : 0.72, 0.35); lip.userData.noLine = true; mouth.add(lip);
-  const tongue = new THREE.Mesh(G('octoTongue', () => ball(0.09, 16, 10)), toon(0xff7f8f, { gloss: 0.5 }));
+  const tongue = new THREE.Mesh(G('octoTongue', () => new THREE.SphereGeometry(0.09, 16, 10)), toon(0xff7f8f, { gloss: 0.5 }));
   tongue.scale.set(1.3, 0.55, 0.6); tongue.position.set(0, -0.09, -0.02); tongue.userData.noLine = true; mouth.add(tongue);
   const teeth = new THREE.Mesh(G('octoTeeth', () => new THREE.BoxGeometry(angry ? 0.3 : 0.32, 0.045, 0.05)), toon(0xffffff, { gloss: 0.3 }));
   teeth.position.set(0, -0.025, -0.03); teeth.userData.noLine = true; mouth.add(teeth);
-  addOctopusBlaster(g, angry);
+  g.userData.mouth = mouth;
   g.userData.anim = (t) => {
     const br = 1 + Math.sin(t * 2.2) * 0.025; head.scale.set(br, 1 / br, br); // 息をするようにふくらむ
     tents.userData.update(t);
@@ -186,15 +184,31 @@ function makeProceduralOctopus(color, angry) {
 
 const creatureModels = {
   octopus: { file: 'octo_character', material: 'Octo', fallback: makeProceduralOctopus },
-  squid: { file: 'squid_character', material: 'Squid', fallback: makeProceduralSquid, gun: [0.28, 0.52, -0.43] },
-  fish: { file: 'fish_character', material: 'Fish', fallback: makeProceduralFish, gun: [0.32, 0.35, -0.69], scale: 1.35, clipPrefix: 'Surface' },
+  squid: { file: 'squid_character', material: 'Squid', fallback: makeProceduralSquid },
+  fish: { file: 'fish_character', material: 'Fish', fallback: makeProceduralFish, scale: 1.35, clipPrefix: 'Surface' },
+  puffer: { file: 'puffer_character', fallback: makePuffer, scale: 1.5, mouth: 'PufferMouth_27' },
+  school: { file: 'school_character', fallback: makeProceduralFish, scale: 1.25, mouthOffset: [0.01, 0.61, 0.46] },
+  starfish: { file: 'starfish_character', fallback: makePuffer, mouth: 'StarMouth_27' },
+  tonbi: { file: 'tonbi_character', fallback: makeProceduralFish, mouth: 'TonbiBeak_8' },
+  whale: { file: 'whale_character', fallback: makeProceduralFish, mouthOffset: [0.02, 0.36, 0.85] },
+  shark: { file: 'shark_character', fallback: makeProceduralFish, mouthOffset: [0.03, 0.39, 0.74] },
+  ray: { file: 'ray_character', fallback: makeProceduralSquid, mouthOffset: [0.02, 0.41, 0.47] },
 };
 const creatureAssets = {};
 
 function loadCreatures(embedded) {
-  return Promise.all(Object.entries(creatureModels).map(async ([species, { file }]) => {
+  return Promise.all(Object.entries(creatureModels).map(async ([species, { file, mouth, mouthOffset }]) => {
     try {
-      creatureAssets[species] = await loadCreature(file, embedded?.[file]);
+      const asset = await loadCreature(file, embedded?.[file]);
+      if (mouthOffset) {
+        // 口の独立ノードがない GLB では、アニメーションするルートに発射点を置く。
+        const anchor = new THREE.Object3D();
+        anchor.name = 'Mouth';
+        anchor.position.fromArray(mouthOffset);
+        asset.scene.children[0].add(anchor);
+      }
+      if (!asset.scene.getObjectByName(mouth ?? 'Mouth')) throw new Error('口の位置が見つかりません');
+      creatureAssets[species] = asset;
     } catch (err) {
       console.warn(file + '.glb を読み込めないため従来のモデルを使用します', err);
     }
@@ -226,6 +240,7 @@ function makeGLBCreature(asset, options, color, angry) {
   model.rotation.y = Math.PI;
   model.scale.setScalar(options.scale ?? 1);
   g.add(model);
+  g.userData.mouth = model.getObjectByName(options.mouth ?? 'Mouth');
 
   // 敵ごとにマテリアルを分け、被弾時の発光を独立させる。
   const materials = new Map();
@@ -236,58 +251,47 @@ function makeGLBCreature(asset, options, color, angry) {
     const source = o.material;
     if (!materials.has(source)) {
       const m = source.clone();
-      if (m.name === options.material + 'Body') m.color.setHex(color);
-      if (m.name === options.material + 'Fin') m.color.setHex(color).multiplyScalar(0.8);
-      if (m.name === options.material + 'Spot') m.color.setHex(color).multiplyScalar(0.65);
+      if (options.material) {
+        if (m.name === options.material + 'Body') m.color.setHex(color);
+        if (m.name === options.material + 'Fin') m.color.setHex(color).multiplyScalar(0.8);
+        if (m.name === options.material + 'Spot') m.color.setHex(color).multiplyScalar(0.65);
+      }
       if (m.emissive) m.userData.baseEmissive = m.emissive.clone();
       materials.set(source, m);
     }
     o.material = materials.get(source);
   });
-  if (options.gun) addGun(g, ...options.gun, angry);
-  else addOctopusBlaster(g, angry);
-
   const mixer = new THREE.AnimationMixer(model);
   const prefix = options.clipPrefix ?? 'Stand';
   const clips = { idle: prefix + '_Idle', shoot: prefix + '_Shoot', swim: 'Swim_Loop' };
   const actions = new Map(asset.animations.map(clip => [clip.name, mixer.clipAction(clip)]));
+  const idle = actions.get(clips.idle) ?? actions.get('Idle_Bob');
   let active, previousTime;
-  g.userData.anim = (t, speed = 1, pose = 'idle') => {
-    const next = actions.get(clips[pose]) || actions.get(clips.idle);
+  g.userData.anim = (t, speed = 1, pose = 'idle', shootTime, instant = false) => {
+    const next = actions.get(clips[pose]) ?? idle;
+    const isShooting = next && next === actions.get(clips.shoot);
     if (next && next !== active) {
-      if (active) {
-        active.fadeOut(0.15);
-        next.reset().fadeIn(0.15);
+      if (active && instant) {
+        active.stop();
+        next.reset();
+      } else if (active) {
+        active.paused = false;
+        const fade = isShooting ? 0.06 : 0.15;
+        active.fadeOut(fade);
+        next.reset().fadeIn(fade);
       }
+      if (isShooting && shootTime === undefined) next.time = 0.4;
       active = next.play();
+    }
+    if (active) {
+      active.paused = isShooting && shootTime !== undefined;
+      if (active.paused) active.time = shootTime;
     }
     mixer.timeScale = speed;
     mixer.update(previousTime === undefined ? 0 : t - previousTime);
     previousTime = t;
   };
   return finalize(g);
-}
-
-// ---------- 水鉄砲（プレイヤーのタコが持つ）----------
-const ball = (r, w = 20, h = 14) => new THREE.SphereGeometry(r, w, h);
-
-function addOctopusBlaster(g, angry) {
-  if (angry) {
-    addGun(g, 0.45, 0.4, -0.75, true);
-  } else {
-    const gun = makeBlaster();
-    gun.position.set(0.5, 0.42, -0.7); gun.rotation.y = 0.1; g.add(gun);
-  }
-}
-
-function makeBlaster() {
-  const g = new THREE.Group();
-  const bodyM = toon(0xffd23f, { gloss: 0.8 }), tankM = toon(0x46d9ff, { gloss: 1 }), tipM = toon(0xff6b4a, { gloss: 0.6 }), dark = toon(0x2b2f4a, { gloss: 0.3 });
-  const body = new THREE.Mesh(G('blBody', () => new THREE.CapsuleGeometry(0.085, 0.42, 6, 14)), bodyM); body.rotation.x = Math.PI / 2; g.add(body);
-  const tank = new THREE.Mesh(G('blTank', () => ball(0.13)), tankM); tank.position.set(0, 0.13, 0.12); g.add(tank);
-  const nozzle = new THREE.Mesh(G('blNoz', () => new THREE.CylinderGeometry(0.04, 0.055, 0.2, 12)), tipM); nozzle.rotation.x = Math.PI / 2; nozzle.position.z = -0.34; g.add(nozzle);
-  const grip = new THREE.Mesh(G('blGrip', () => new THREE.CapsuleGeometry(0.045, 0.12, 4, 8)), dark); grip.position.set(0, -0.12, 0.1); grip.rotation.x = 0.3; g.add(grip);
-  return g;
 }
 
 function makeProceduralSquid(color, angry) {
@@ -310,7 +314,7 @@ function makeProceduralSquid(color, angry) {
     piv.userData.base = (i - 3.5) * 0.12; tents.push(piv);
   }
   addEyes(g, 0.86, 0.52, 0.3, 0.17, angry);
-  addGun(g, 0, 0.4, -1.3, angry);
+  addMouth(g, 0.54, 0.26);
   g.userData.anim = (t) => tents.forEach((p, i) => { p.rotation.y = p.userData.base + Math.sin(t * 6 + i) * 0.18; });
   return finalize(g);
 }
@@ -328,7 +332,7 @@ function makeProceduralFish(color, angry) {
   const dorsal = new THREE.Mesh(G('fishTail', null), m);
   dorsal.scale.set(0.2, 0.7, 0.8); dorsal.position.set(0, 1.12, 0.15); dorsal.rotation.x = 0.5; g.add(dorsal);
   addEyes(g, 0.8, -0.55, 0.3, 0.19, angry);
-  addGun(g, 0, 0.35, -0.95, angry);
+  addMouth(g, 0.52, -0.77);
   g.userData.anim = (t, s = 1) => { tailPiv.rotation.y = Math.sin(t * 10 * s) * 0.45; };
   return finalize(g);
 }
@@ -350,11 +354,11 @@ function makePuffer(color, angry) {
   addEyes(g, 0.95, -0.6, 0.28, 0.17, angry);
   const mouth = new THREE.Mesh(G('puffMouth', () => new THREE.TorusGeometry(0.1, 0.04, 6, 12)), mat(0x552222));
   mouth.position.set(0, 0.55, -0.74); g.add(mouth);
+  g.userData.mouth = mouth;
   return finalize(g);
 }
 
 function makeCreature(sp, color, angry) {
-  if (sp === 'puffer') return makePuffer(color, angry);
   const options = creatureModels[sp], asset = creatureAssets[sp];
   return asset ? makeGLBCreature(asset, options, color, angry) : options.fallback(color, angry);
 }
@@ -371,6 +375,7 @@ function makeOak() {
   addEyes(g, 2.1, -0.5, 0.2, 0.15, true);
   const mouth = new THREE.Mesh(G('oakMouth', () => new THREE.CylinderGeometry(0.18, 0.18, 0.2, 12)), mat(0x2a1208));
   mouth.rotation.x = Math.PI / 2; mouth.position.set(0, 1.45, -0.56); g.add(mouth);
+  g.userData.mouth = mouth;
   for (const s of [-1, 1]) {
     const arm = new THREE.Mesh(G('branch', () => new THREE.CylinderGeometry(0.1, 0.16, 1.1, 6)), mat(0x7a4b2a));
     arm.position.set(s * 0.8, 1.9, 0); arm.rotation.z = -s * 1.0; g.add(arm);
@@ -401,6 +406,7 @@ function makePalm() {
   addEyes(g, 1.9, -0.32, 0.17, 0.13, true);
   const mouth = new THREE.Mesh(G('oakMouth', () => new THREE.CylinderGeometry(0.18, 0.18, 0.2, 12)), mat(0x2a1208));
   mouth.rotation.x = Math.PI / 2; mouth.scale.setScalar(0.7); mouth.position.set(0.04, 1.4, -0.33); g.add(mouth);
+  g.userData.mouth = mouth;
   g.userData.anim = (t) => { top.rotation.y = Math.sin(t * 0.8) * 0.15; };
   return finalize(g);
 }
